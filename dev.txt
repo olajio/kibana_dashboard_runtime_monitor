@@ -1,5 +1,0 @@
-GET dashboard-health-monitor/_search
-{"size":0,
- "query":{"bool":{"filter":[{"term":{"dashboard_title":"Misconfiguration Overview"}},{"term":{"panels_not_ok":0}},{"range":{"@timestamp":{"gte":"now-30d"}}}]}},
- "aggs":{"d":{"date_histogram":{"field":"@timestamp","calendar_interval":"day"},
-  "aggs":{"p":{"percentiles":{"field":"load_time_ms","percents":[50,95,99]}}}}}}
