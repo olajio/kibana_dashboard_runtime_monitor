@@ -1,4 +1,4 @@
-[root@ip-x-x-x-x7 kibana_dashboard_runtime_monitor]# cd /opt/kibana_dashboard_runtime_monitor && git pull origin main
+[root@ip-x-x-x-x kibana_dashboard_runtime_monitor]# cd /opt/kibana_dashboard_runtime_monitor && git pull origin main
 remote: Enumerating objects: 5, done.
 remote: Counting objects: 100% (5/5), done.
 remote: Compressing objects: 100% (4/4), done.
@@ -44,11 +44,39 @@ Fast-forward
  create mode 100644 tests/test_baseline.py
  create mode 100644 tests/test_monitor_dashboard.py
  create mode 100644 tests/test_thresholds.py
-[root@ip-x-x-x-x7 kibana_dashboard_runtime_monitor]# .venv/bin/python -c "import dhm; print(dhm.__version__)"      # 0.2.0
+[root@ip-x-x-x-x kibana_dashboard_runtime_monitor]# .venv/bin/python -c "import dhm; print(dhm.__version__)"      # 0.2.0
 Traceback (most recent call last):
   File "<string>", line 1, in <module>
     import dhm; print(dhm.__version__)
     ^^^^^^^^^^
 ModuleNotFoundError: No module named 'dhm'
-[root@ip-x-x-x-x7 kibana_dashboard_runtime_monitor]# .venv/bin/python scripts/run_collector.py --dry-run --out /var/lib/dhm/run.json 2>&1 | tail -30
+[root@ip-x-x-x-x kibana_dashboard_runtime_monitor]# .venv/bin/python scripts/run_collector.py --dry-run --out /var/lib/dhm/run.json 2>&1 | tail -30
 
+Connection: elasticsearch.api_key<-aws-bundle, elasticsearch.base_url<-aws-bundle, kibana.auth.api_key<-elasticsearch.api_key, kibana.base_url<-aws-bundle
+Collecting 22 dashboards for app 'federal_overview' (cluster=fed2, space=fed2) [backend=playwright, browser=msedge, registry=api, selection=linked (hub='Federal Overview' + reachable)]
+  Federal Overview                         ok         5669ms ok=6 not_ok=0
+  Agency Details                           ok        48606ms ok=12 not_ok=0
+  AIM Score Overview                       ok          934ms ok=7 not_ok=0
+  CyHy Overview                            ok         1596ms ok=9 not_ok=0
+  Federal Landing Page                     ok          526ms ok=7 not_ok=0
+  Hardware Overview                        failed    42326ms ok=7 not_ok=0
+  HVA Devices                              ok          685ms ok=5 not_ok=0
+  HVA Misconfigurations                    ok         2814ms ok=3 not_ok=0
+  HVA Software                             ok          401ms ok=3 not_ok=0
+  HVA System Boundaries                    ok          787ms ok=9 not_ok=0
+  HVA Vulnerabilities                      ok         5077ms ok=7 not_ok=0
+  Misconfiguration Overview                ok        13253ms ok=5 not_ok=0
+  Misconfiguration Records                 ok         2915ms ok=4 not_ok=0
+  Priority Risks                           degraded  95827ms ok=35 not_ok=0
+  Remediated Vulnerabilities               ok         6940ms ok=13 not_ok=0
+  Remote Cluster Connectivity Status Detai ok          228ms ok=2 not_ok=0
+  SCuBA Overview                           ok         3460ms ok=25 not_ok=0
+  SCuBA Overview - All                     ok         3269ms ok=27 not_ok=0
+  Software Overview                        ok         9103ms ok=5 not_ok=0
+  SSVC Overview                            ok        46968ms ok=13 not_ok=0
+  Vulnerability Overview                   degraded  48155ms ok=6 not_ok=0
+  Vulnerability Records                    ok         4137ms ok=5 not_ok=0
+Saved raw documents to /var/lib/dhm/run.json
+--dry-run: not writing to Elasticsearch
+[root@ip-x-x-x-x kibana_dashboard_runtime_monitor]# 
+[root@ip-x-x-x-x kibana_dashboard_runtime_monitor]# 
