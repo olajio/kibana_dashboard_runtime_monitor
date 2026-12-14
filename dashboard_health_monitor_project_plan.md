@@ -264,8 +264,8 @@ browser.
   `timeout_ms`), held in `config/thresholds.yaml`, with the global values as the fallback.
   Because a heavy dashboard and a light one have different "normal," the limits come from a
   baseline of what the collector has recorded (`scripts/baseline.py`: outage runs, results with
-  not-ok panels, load errors and timeouts left out; 1.5 x p95 for degraded, twice that for
-  failed) and are reviewed monthly. Each result records the limits it was judged against.
+  not-ok panels, load errors and timeouts left out; degraded is the largest of 45 s, 2.5 x p95
+  and 1.5 x p99, failed is twice that and at least 90 s, so there is headroom for spikes) and are reviewed monthly. Each result records the limits it was judged against.
 - **Retention**: an ILM policy on the data stream (default: roll over monthly
   or at 5 GB, delete after 365 days — roughly one year of historical dashboard
   performance) keeps history bounded. The data stream name is

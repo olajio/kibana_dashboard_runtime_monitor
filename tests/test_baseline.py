@@ -56,54 +56,68 @@ def test_it_reports_percentiles_and_never_the_maximum():
 
 
 # ---------------------------------------------------------------------- suggested limits
-def test_a_fast_dashboard_gets_a_five_second_floor():
-    assert bl.suggest(0.4) == {"degraded_over_ms": 5000, "failed_over_ms": 10000}
+def test_a_fast_dashboard_is_not_rated_degraded_for_a_spike_under_the_floor():
+    # normally 0.7 s; a 26 s spike (seen on HVA System Boundaries) must not be rated degraded
+    lim = bl.suggest(1.2, 2.7)
+    assert lim == {"degraded_over_ms": 45000, "failed_over_ms": 90000}
+    assert 26200 < lim["degraded_over_ms"]
 
 
-def test_limits_scale_with_the_dashboard_and_round_up_to_five_seconds():
-    assert bl.suggest(33.8) == {"degraded_over_ms": 55000, "failed_over_ms": 110000}
-    assert bl.suggest(22.1) == {"degraded_over_ms": 35000, "failed_over_ms": 70000}
+def test_the_p99_keeps_a_spiky_dashboard_clear_of_its_own_spikes():
+    # Hardware Overview: p95 11.7 s but p99 32.3 s, and it has been seen at 27 s and 42 s
+    lim = bl.suggest(11.7, 32.3)
+    assert lim == {"degraded_over_ms": 50000, "failed_over_ms": 100000}
+    assert lim["degraded_over_ms"] > 42326
 
 
-def test_failed_is_kept_under_the_timeout():
-    assert bl.suggest(63.5) == {"degraded_over_ms": 100000, "failed_over_ms": 170000}      # 2 x 100 would be 200 s
+def test_the_p95_term_sets_the_limit_for_a_dashboard_with_a_tight_tail():
+    assert bl.suggest(47.1, 60, timeout_s=300) == {"degraded_over_ms": 120000, "failed_over_ms": 240000}
+
+
+def test_failed_is_kept_under_the_timeout_and_above_degraded():
+    assert bl.suggest(35.2, 64.7) == {"degraded_over_ms": 100000, "failed_over_ms": 170000}   # 2 x 100 would be 200 s
+    for p95, p99 in ((0.1, 0.2), (1, 3), (10, 30), (30, 55), (50, 60)):
+        lim = bl.suggest(p95, p99)
+        assert lim and lim["failed_over_ms"] > lim["degraded_over_ms"]
+        assert lim["failed_over_ms"] <= 170000
 
 
 def test_a_dashboard_too_close_to_the_timeout_gets_no_limits():
-    assert bl.suggest(173.1) is None and bl.suggest(126.6) is None
-    assert bl.suggest(173.1, timeout_s=300) == {"degraded_over_ms": 260000, "failed_over_ms": 290000}
+    assert bl.suggest(80.3, 113.7) is None                                                  # 2.5 x 80.3 = 205 s, over a 180 s timeout
+    assert bl.suggest(80.3, 113.7, timeout_s=300) == {"degraded_over_ms": 205000, "failed_over_ms": 290000}
+    assert bl.suggest(173.1, 174.9) is None
 
 
-def test_failed_is_always_above_degraded():
-    for p95 in (0.1, 1, 3.3, 10, 40, 70, 100):
-        lim = bl.suggest(p95)
-        assert lim and lim["failed_over_ms"] > lim["degraded_over_ms"]
+def test_the_floors_and_multipliers_can_be_changed():
+    rule = bl.Rule(multiplier=1.5, p99_multiplier=1.0, min_degraded_s=30, min_failed_s=60)
+    assert bl.suggest(1.2, 2.7, rule=rule) == {"degraded_over_ms": 30000, "failed_over_ms": 60000}
+    assert bl.suggest(33.8, 40, rule=rule) == {"degraded_over_ms": 55000, "failed_over_ms": 110000}
 
 
 # ---------------------------------------------------------------------- output
 def test_rows_are_slowest_first_and_slow_ones_say_why_they_have_no_limits():
-    s = bl.summarise(reply(bucket("Fast", 500, 300, 500, 900), bucket("Slow", 500, 143000, 173100, 175000)), 180, 1.5)
+    s = bl.summarise(reply(bucket("Fast", 500, 300, 500, 900), bucket("Slow", 500, 143000, 173100, 175000)), 180)
     assert [r["dashboard"] for r in s["rows"]] == ["Slow", "Fast"]
-    text = bl.format_report(s, 14, 48, 180, 1000, 1, 1.5)
+    text = bl.format_report(s, 14, 48, 180, 1000, 1)
     assert "raise timeout_ms first" in text and "1 outage run(s)" in text
 
 
 def test_a_short_window_says_it_is_not_yet_a_baseline():
-    s = bl.summarise(reply(bucket("A", 10, 300, 500, 900), runs=10), 180, 1.5)
-    assert "NOT YET A BASELINE" in bl.format_report(s, 14, 48, 180, 20, 0, 1.5)
+    s = bl.summarise(reply(bucket("A", 10, 300, 500, 900), runs=10), 180)
+    assert "NOT YET A BASELINE" in bl.format_report(s, 14, 48, 180, 20, 0)
 
 
 def test_the_yaml_is_loadable_and_passes_the_collectors_own_validation():
-    s = bl.summarise(reply(bucket("Fast", 500, 300, 500, 900), bucket("Agency Details", 500, 39500, 63500, 116000),
-                           bucket("Slow", 500, 143000, 173100, 175000)), 180, 1.5)
-    text = bl.format_yaml(s, 14, 180, 1.5, "2026-11-24")
+    s = bl.summarise(reply(bucket("Fast", 500, 300, 500, 900), bucket("Vulnerability Overview", 500, 20000, 35200, 64700),
+                           bucket("Slow", 500, 143000, 173100, 175000)), 180)
+    text = bl.format_yaml(s, 14, 180, None, "2026-11-24")
     data = yaml.safe_load(text)["thresholds"]
-    assert set(data) == {"Fast", "Agency Details"}                  # "Slow" is a comment, not an entry
+    assert set(data) == {"Fast", "Vulnerability Overview"}                  # "Slow" is a comment, not an entry
     assert "too close to the 180 s timeout" in text
     st = Settings()
     st.collector.thresholds = data
     assert threshold_problems(st) == ([], [])
-    assert dashboard_limits(st, "Agency Details")["failed_over_ms"] == 170000
+    assert dashboard_limits(st, "Vulnerability Overview")["failed_over_ms"] == 170000
 
 
 # ---------------------------------------------------------------------- excluded periods and the trend
@@ -145,5 +159,5 @@ def test_the_trend_has_a_row_per_dashboard_and_a_column_per_day():
 
 
 def test_the_report_names_the_periods_it_left_out():
-    s = bl.summarise(reply(bucket("A", 10, 300, 500, 900)), 180, 1.5)
-    assert "2026-12-02/2026-12-13" in bl.format_report(s, 45, 48, 180, 20, 0, 1.5, ["2026-12-02/2026-12-13"])
+    s = bl.summarise(reply(bucket("A", 10, 300, 500, 900)), 180)
+    assert "2026-12-02/2026-12-13" in bl.format_report(s, 45, 48, 180, 20, 0, None, ["2026-12-02/2026-12-13"])
