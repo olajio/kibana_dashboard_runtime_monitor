@@ -455,8 +455,14 @@ python scripts/baseline.py --trend --days 45                    # median per das
 python scripts/baseline.py --days 45 --exclude 2026-12-02/2026-12-13   # leave out a slow period
 ```
 
-`degraded` is 1.5 x p95 and `failed` is twice that, both rounded up to 5 seconds, so a fast
-dashboard never gets a limit under 5 seconds. A dashboard whose limit would not fit under its
+The limits leave headroom, because a percentile describes what was seen and the next busy hour can
+be worse. `degraded` is the largest of 45 seconds, 2.5 x p95 and 1.5 x p99; `failed` is twice that,
+and at least 90 seconds; both are rounded up to 5 seconds, and `failed` is kept 10 seconds under the
+timeout. So a dashboard that normally loads in a second is not flagged for a 26 second spike, and
+one that has been seen at 27 to 42 seconds is not flagged for either. The floors and multipliers are
+options (`--min-degraded-s`, `--min-failed-s`, `--multiplier`, `--p99-multiplier`). The cost is that a
+fast dashboard has to become far slower than usual before it is flagged; catching a smaller change
+against its own normal is the job of a relative alert (`epic_tasks.md`, Task 6). A dashboard whose limit would not fit under its
 timeout is reported as needing a longer `timeout_ms` first; give it one, collect for two weeks,
 then run the script again with `--timeout-s` set to the new timeout. Use a recent window: several
 dashboards have been getting slower week by week, and limits set from old data flag today's normal.

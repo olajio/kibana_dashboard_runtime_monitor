@@ -261,8 +261,10 @@ Work:
   `scripts/setup_elasticsearch.py`, and roll the data stream over so the new fields are indexed. The
   rollover needs an administrator, because the collector's key cannot do it.
 - **Baseline output.** `scripts/baseline.py --yaml` prints the override block from the baseline
-  numbers, using the multiplier agreed on review. Thresholds are rounded up to 5-second steps, which
-  gives fast dashboards a 5-second floor so a cold start does not alert.
+  numbers. `degraded` is the largest of 45 seconds, 2.5 x p95 and 1.5 x p99, and `failed` is twice
+  that (at least 90 seconds, 10 seconds under the timeout), rounded up to 5 seconds, so a dashboard
+  is rated only well beyond what it has been seen to do: a 26 second spike on a dashboard that
+  normally loads in one second does not alert. The options are on the script.
 - **Software Overview.** It takes 92 to 169 seconds against the 180-second timeout, so a multiple of
   its p95 can land above the timeout and never fire. Decide whether to raise its timeout, optimise the
   dashboard, or both, and record the decision.
