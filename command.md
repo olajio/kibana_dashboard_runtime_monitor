@@ -34,18 +34,21 @@ cd /opt/kibana_dashboard_runtime_monitor
 Send me `/tmp/baseline_trend.txt` as text. Each row is one dashboard, each column one day (UTC);
 a row that steps up for several days and comes back down is a slow period.
 
-**A3. The table**, leaving out any slow period found in A2. For example, if A2 shows 2 to 12 Dec
-was slow, add `--exclude 2026-12-02/2026-12-13` (the end day is not included; repeat the option for
-more periods). With no slow period, drop the `--exclude` part.
+**A3. The table.** Use a recent window (`--days 14`): several dashboards drift slower week by week,
+and limits set from old data would flag today's normal. `--exclude` leaves a period out for EVERY
+dashboard, so use it only when the slow period hit all of them; if it hit one dashboard, run once
+with `--exclude` for that dashboard's row and once without for the rest.
 
 ```bash
-.venv/bin/python scripts/baseline.py --days 45 --timeout-s 180 --exclude 2026-12-02/2026-12-13 2>&1 | tee /tmp/baseline_report.txt
+.venv/bin/python scripts/baseline.py --days 14 --timeout-s 180 2>&1 | tee /tmp/baseline_report.txt
+# only if a slow period must be left out (end day not included; repeat the option for more):
+.venv/bin/python scripts/baseline.py --days 45 --timeout-s 180 --exclude 2026-12-02/2026-12-13
 ```
 
 **A4. Optional: the draft `thresholds.yaml`** (same options as A3, plus `--yaml`)
 
 ```bash
-.venv/bin/python scripts/baseline.py --days 45 --timeout-s 180 --exclude 2026-12-02/2026-12-13 --yaml > /tmp/thresholds.draft.yaml
+.venv/bin/python scripts/baseline.py --days 14 --timeout-s 180 --yaml > /tmp/thresholds.draft.yaml
 cat /tmp/thresholds.draft.yaml
 ```
 
@@ -98,6 +101,16 @@ POST dashboard-health-monitor/_rollover
 ```bash
 sudo -u dhm env HOME=/var/lib/dhm bash -c \
   'cd /opt/kibana_dashboard_runtime_monitor && .venv/bin/python scripts/run_collector.py' 2>&1 | tail -30
+```
+
+**4b. Check the new fields are being written** (Dev Tools on `cdm-fdb`). `exists` only matches a field
+that is both in the template and in the new documents, so a hit count above 0 proves both:
+
+```
+GET dashboard-health-monitor/_search
+{"size":2,"track_total_hits":true,"sort":[{"@timestamp":"desc"}],
+ "query":{"exists":{"field":"degraded_over_ms"}},
+ "_source":["dashboard_title","load_status","load_time_ms","degraded_over_ms","failed_over_ms","timeout_ms","load_attempts","elapsed_ms","collector_version","schema_version"]}
 ```
 
 **5. Import the dashboard again** (steps below): its baseline chart now marks each dashboard's own
