@@ -5,13 +5,14 @@ Run everything on the prd appserver as `root`, from `/opt/kibana_dashboard_runti
 Every command names `.venv/bin/python` by its path, so no shell alias can interfere. Nothing
 here prints a secret. Paste results into chat as text; do not commit them.
 
-## Part A: baseline so far (before pulling anything)
+## Part A: baseline (works before or after the pull)
 
-The new `scripts/baseline.py` only needs fields the current index already maps, so it runs
-against the old checkout. Do not run the old `baseline.py`: it does not leave out the outage run,
-results with not-ok panels, or results cut off by the timeout, so its numbers would be skewed.
+The new `scripts/baseline.py` only needs fields the current index already maps. Do not run an
+older copy: it does not leave out the outage runs, results with not-ok panels, or results cut off
+by the timeout, so its numbers are skewed.
 
-**A1. Fetch the new script without touching the rest of the checkout**
+**A1. Get the script.** If you have already run `git pull origin main`, it is there: skip to A2.
+Otherwise fetch just that file, and delete it again afterwards (A6):
 
 ```bash
 cd /opt/kibana_dashboard_runtime_monitor
@@ -20,31 +21,41 @@ git show origin/main:scripts/baseline.py > scripts/baseline_new.py
 grep -c "outage" scripts/baseline_new.py        # must print a number above 0 (it is the new version)
 ```
 
-**A2. Run it** (read-only: three small searches with the collector's key)
+In A2 to A5 use `scripts/baseline.py` after a pull, or `scripts/baseline_new.py` if you fetched it.
+
+**A2. Look at the trend first**: the median per dashboard per day, to spot slow periods. A slow
+period (an incident, a data load, a change since reverted) is not normal and should not set a limit.
 
 ```bash
-.venv/bin/python scripts/baseline_new.py --days 30 --timeout-s 180 --min-runs 48 2>&1 | tee /tmp/baseline_report.txt
+cd /opt/kibana_dashboard_runtime_monitor
+.venv/bin/python scripts/baseline.py --trend --days 45 --timeout-s 180 2>&1 | tee /tmp/baseline_trend.txt
 ```
 
-- `--days 30` covers everything collected so far, including the earlier outage run, which is excluded.
-- `--timeout-s 180` is right because the collector on the server still has the old 180 s timeout.
-- The first lines say how many results were used and how many were left out, and why.
+Send me `/tmp/baseline_trend.txt` as text. Each row is one dashboard, each column one day (UTC);
+a row that steps up for several days and comes back down is a slow period.
 
-**A3. Optional: the draft `thresholds.yaml`**
+**A3. The table**, leaving out any slow period found in A2. For example, if A2 shows 2 to 12 Dec
+was slow, add `--exclude 2026-12-02/2026-12-13` (the end day is not included; repeat the option for
+more periods). With no slow period, drop the `--exclude` part.
 
 ```bash
-.venv/bin/python scripts/baseline_new.py --days 30 --timeout-s 180 --yaml > /tmp/thresholds.draft.yaml
+.venv/bin/python scripts/baseline.py --days 45 --timeout-s 180 --exclude 2026-12-02/2026-12-13 2>&1 | tee /tmp/baseline_report.txt
+```
+
+**A4. Optional: the draft `thresholds.yaml`** (same options as A3, plus `--yaml`)
+
+```bash
+.venv/bin/python scripts/baseline.py --days 45 --timeout-s 180 --exclude 2026-12-02/2026-12-13 --yaml > /tmp/thresholds.draft.yaml
 cat /tmp/thresholds.draft.yaml
 ```
 
-**A4. Send me the output as text** (`/tmp/baseline_report.txt`, and the draft if you made it). It
-is only dashboard names and numbers.
+**A5. Send me the output as text.** It is only dashboard names and numbers. The report's first
+lines say how many results were used and which periods were left out.
 
-What to expect: Software Overview and Priority Risks show `raise timeout_ms first` instead of
-limits, because their results are still cut off at 180 s. Everything else should land close to
-the limits already in `config/thresholds.yaml`; tell me about any that moved a lot.
+What to expect: Software Overview and Priority Risks show `raise timeout_ms first` while their
+results are still cut off at the old timeout. After Part B they have a 300 s timeout.
 
-**A5. Clean up**, so the later `git pull` has nothing to conflict with
+**A6. Clean up**, only if you fetched the script in A1:
 
 ```bash
 rm scripts/baseline_new.py
@@ -56,7 +67,7 @@ rm scripts/baseline_new.py
 
 ```bash
 cd /opt/kibana_dashboard_runtime_monitor && git pull origin main
-.venv/bin/python -c "import dhm; print(dhm.__version__)"      # 0.2.0
+PYTHONPATH=src .venv/bin/python -c "import dhm; print(dhm.__version__)"      # 0.2.0 (the package lives in src/, so it needs PYTHONPATH)
 .venv/bin/python scripts/run_collector.py --dry-run --out /var/lib/dhm/run.json 2>&1 | tail -30
 ```
 

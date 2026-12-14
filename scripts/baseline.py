@@ -15,10 +15,16 @@ It reports percentiles (median, p95, p99), not the maximum, which one bad result
 
 Read-only: three small queries with the collector's key.
 
+A period when a dashboard was slow for a known reason (an incident, a data load, a change since
+reverted) is not normal either: leave it out with --exclude START/END (repeatable; END is not
+included). --trend prints the median per day for every dashboard, to find such periods.
+
 Usage:
     python scripts/baseline.py                       # the table
     python scripts/baseline.py --yaml > config/thresholds.yaml
     python scripts/baseline.py --days 14 --timeout-s 300
+    python scripts/baseline.py --trend --days 30     # median per dashboard per day
+    python scripts/baseline.py --days 45 --exclude 2026-12-02/2026-12-13
 """
 from __future__ import annotations
 
@@ -44,33 +50,99 @@ def _window(days: int) -> Dict[str, Any]:
     return {"range": {"@timestamp": {"gte": f"now-{days}d"}}}
 
 
-def build_outage_query(days: int, min_dashboards: int) -> Dict[str, Any]:
+def parse_exclusion(text: str) -> Dict[str, Any]:
+    """'2026-12-02/2026-12-13' -> a range clause for [start, end). Dates or ISO date-times."""
+    parts = text.split("/")
+    if len(parts) != 2 or not all(parts):
+        raise argparse.ArgumentTypeError(f"{text!r}: use START/END, e.g. 2026-12-02/2026-12-13")
+    try:
+        start, end = (dt.datetime.fromisoformat(x) for x in parts)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"{text!r}: START and END must be dates like 2026-12-02 or 2026-12-02T08:00:00")
+    if start >= end:
+        raise argparse.ArgumentTypeError(f"{text!r}: START must be before END")
+    return {"range": {"@timestamp": {"gte": parts[0], "lt": parts[1]}}}
+
+
+def _outside(exclude: Optional[List[Dict[str, Any]]]) -> List[Dict[str, Any]]:
+    return list(exclude or [])
+
+
+def build_total_query(days: int, exclude: Optional[List[Dict[str, Any]]] = None) -> Dict[str, Any]:
+    return {"size": 0, "track_total_hits": True,
+            "query": {"bool": {"filter": [_window(days)], "must_not": _outside(exclude)}}}
+
+
+def build_outage_query(days: int, min_dashboards: int, exclude: Optional[List[Dict[str, Any]]] = None) -> Dict[str, Any]:
     """Runs in which at least `min_dashboards` dashboards had not-ok panels."""
-    return {"size": 0, "query": _window(days), "aggs": {"runs": {
-        "terms": {"field": "collector_run_id", "size": 10000},
-        "aggs": {"bad": {"filter": {"range": {"panels_not_ok": {"gt": 0}}}},
-                 "keep": {"bucket_selector": {"buckets_path": {"n": "bad>_count"},
-                                              "script": f"params.n >= {int(min_dashboards)}"}}}}}}
+    return {"size": 0, "query": {"bool": {"filter": [_window(days)], "must_not": _outside(exclude)}},
+            "aggs": {"runs": {
+                "terms": {"field": "collector_run_id", "size": 10000},
+                "aggs": {"bad": {"filter": {"range": {"panels_not_ok": {"gt": 0}}}},
+                         "keep": {"bucket_selector": {"buckets_path": {"n": "bad>_count"},
+                                                      "script": f"params.n >= {int(min_dashboards)}"}}}}}}
 
 
 def outage_run_ids(resp: Dict[str, Any]) -> List[str]:
     return [b["key"] for b in ((resp.get("aggregations") or {}).get("runs") or {}).get("buckets", [])]
 
 
-def build_stats_query(days: int, timeout_s: float, exclude_runs: List[str]) -> Dict[str, Any]:
-    must_not: List[Dict[str, Any]] = [{"exists": {"field": "load_error"}}]
+def _clean_results(days: int, timeout_s: float, exclude_runs: List[str],
+                   exclude: Optional[List[Dict[str, Any]]]) -> Dict[str, Any]:
+    must_not: List[Dict[str, Any]] = [{"exists": {"field": "load_error"}}] + _outside(exclude)
     if exclude_runs:
         must_not.append({"terms": {"collector_run_id": exclude_runs}})
+    return {"bool": {
+        "filter": [_window(days), {"term": {"panels_not_ok": 0}},
+                   {"range": {"load_time_ms": {"lt": int(timeout_s * 1000) - 1000}}}],
+        "must_not": must_not}}
+
+
+def build_stats_query(days: int, timeout_s: float, exclude_runs: List[str],
+                      exclude: Optional[List[Dict[str, Any]]] = None) -> Dict[str, Any]:
     return {
         "size": 0, "track_total_hits": True,
-        "query": {"bool": {
-            "filter": [_window(days), {"term": {"panels_not_ok": 0}},
-                       {"range": {"load_time_ms": {"lt": int(timeout_s * 1000) - 1000}}}],
-            "must_not": must_not}},
+        "query": _clean_results(days, timeout_s, exclude_runs, exclude),
         "aggs": {"runs": {"cardinality": {"field": "collector_run_id"}},
                  "by_dashboard": {"terms": {"field": "dashboard_title", "size": 200},
                                   "aggs": {"load": {"percentiles": {"field": "load_time_ms", "percents": PERCENTS}}}}},
     }
+
+
+def build_trend_query(days: int, timeout_s: float, exclude_runs: List[str],
+                      exclude: Optional[List[Dict[str, Any]]] = None) -> Dict[str, Any]:
+    return {"size": 0, "query": _clean_results(days, timeout_s, exclude_runs, exclude),
+            "aggs": {"by_dashboard": {"terms": {"field": "dashboard_title", "size": 200}, "aggs": {
+                "day": {"date_histogram": {"field": "@timestamp", "calendar_interval": "day"}, "aggs": {
+                    "p": {"percentiles": {"field": "load_time_ms", "percents": [50]}}}}}}}}
+
+
+def format_trend(resp: Dict[str, Any]) -> str:
+    """Median load time in seconds, one row per dashboard and one column per day (UTC)."""
+    table: Dict[str, Dict[str, float]] = {}
+    days: List[str] = []
+    for b in ((resp.get("aggregations") or {}).get("by_dashboard") or {}).get("buckets", []):
+        row: Dict[str, float] = {}
+        for d in (b.get("day") or {}).get("buckets", []):
+            if not d.get("doc_count"):
+                continue
+            label = str(d.get("key_as_string", ""))[5:10]
+            row[label] = ((d.get("p") or {}).get("values") or {}).get("50.0") or 0.0
+            if label not in days:
+                days.append(label)
+        table[b["key"]] = row
+    days.sort()
+
+    def level(row: Dict[str, float]) -> float:
+        v = sorted(row.values())
+        return v[len(v) // 2] if v else 0.0
+
+    names = sorted(table, key=lambda n: -level(table[n]))
+    out = ["median load time per day, seconds (UTC days, MM-DD); - = no clean result",
+           f"{'dashboard':30} " + " ".join(f"{d:>6}" for d in days)]
+    for n in names:
+        out.append(f"{n[:30]:30} " + " ".join(f"{table[n][d] / 1000:6.1f}" if d in table[n] else f"{'-':>6}" for d in days))
+    return "\n".join(out)
 
 
 def _ceil5(seconds: float) -> int:
@@ -106,11 +178,13 @@ def summarise(resp: Dict[str, Any], timeout_s: float, multiplier: float) -> Dict
 
 
 def format_report(s: Dict[str, Any], days: int, min_runs: int, timeout_s: float, total_results: int,
-                  excluded_runs: int, multiplier: float) -> str:
+                  excluded_runs: int, multiplier: float, windows: Optional[List[str]] = None) -> str:
     out = [f"last {days} days: {total_results} results; {s['results']} used "
            f"({total_results - s['results']} left out: {excluded_runs} outage run(s), results with not-ok "
-           f"panels, load errors, and results at the {timeout_s:g} s timeout)",
-           f"runs contributing: {s['runs']}"]
+           f"panels, load errors, and results at the {timeout_s:g} s timeout)"]
+    if windows:
+        out.append("periods left out by --exclude: " + ", ".join(windows) + " (not counted in the figures above)")
+    out.append(f"runs contributing: {s['runs']}")
     if s["runs"] < min_runs:
         out.append(f"NOT YET A BASELINE: {s['runs']} run(s), want at least {min_runs}, spread over "
                    f"business hours, nights and a weekend.")
@@ -158,10 +232,18 @@ def main() -> int:
     ap.add_argument("--outage-dashboards", type=int, default=5,
                     help="leave out runs in which at least this many dashboards had not-ok panels")
     ap.add_argument("--yaml", action="store_true", help="print config/thresholds.yaml instead of the table")
+    ap.add_argument("--trend", action="store_true",
+                    help="print the median per dashboard per day instead of the table, to spot slow periods")
+    ap.add_argument("--exclude", action="append", default=[], metavar="START/END",
+                    help="leave out a period (END not included), e.g. 2026-12-02/2026-12-13; repeat for more")
     ap.add_argument("--es-api-key", default=None)
     ap.add_argument("--es-url", default=None)
     ap.add_argument("--aws-secret-id", default=None)
     args = ap.parse_args()
+    try:
+        exclude = [parse_exclusion(x) for x in args.exclude]
+    except argparse.ArgumentTypeError as exc:
+        ap.error(str(exc))
 
     settings = load_settings(args.settings)
     if args.aws_secret_id:
@@ -181,14 +263,19 @@ def main() -> int:
             raise SystemExit(f"ERROR: HTTP {resp.status_code} from {INDEX}/_search")
         return resp.json()
 
-    outage = outage_run_ids(search(build_outage_query(args.days, args.outage_dashboards)))
-    total = search({"size": 0, "track_total_hits": True, "query": _window(args.days)})["hits"]["total"]["value"]
-    summary = summarise(search(build_stats_query(args.days, args.timeout_s, outage)), args.timeout_s, args.multiplier)
+    outage = outage_run_ids(search(build_outage_query(args.days, args.outage_dashboards, exclude)))
+    if args.trend:
+        print(format_trend(search(build_trend_query(args.days, args.timeout_s, outage, exclude))))
+        return 0
+    total = search(build_total_query(args.days, exclude))["hits"]["total"]["value"]
+    summary = summarise(search(build_stats_query(args.days, args.timeout_s, outage, exclude)),
+                        args.timeout_s, args.multiplier)
     if args.yaml:
         print(format_yaml(summary, args.days, args.timeout_s, args.multiplier,
                           dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%d")), end="")
     else:
-        print(format_report(summary, args.days, args.min_runs, args.timeout_s, total, len(outage), args.multiplier))
+        print(format_report(summary, args.days, args.min_runs, args.timeout_s, total, len(outage), args.multiplier,
+                            args.exclude))
     return 0
 
 
