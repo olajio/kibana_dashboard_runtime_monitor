@@ -63,6 +63,8 @@ es/
 kibana/
   dashboard_health_monitor.ndjson       # the monitor's own dashboard, light theme (import this)
   dashboard_health_monitor_dark.ndjson  # the same, dark theme
+  fdb_es_load_times.ndjson              # the daily load-time table for Confluence, light theme
+  fdb_es_load_times_dark.ndjson         # the same, dark theme
 command.md                         # copy-paste steps: baseline, rollout, dashboard import
 PRD_SETUP.md                       # setting the monitor up on the prd appserver
 RESUME.md                          # short path back to a clean dry run after time away
@@ -541,6 +543,34 @@ done
 is data, then confirm each rule evaluates as expected in Kibana → **Stack
 Management → Rules** (use "Run rule" / check the rule's last status). Only attach
 the notification connector once the rule fires and recovers correctly.
+
+---
+
+## Daily load-time report (for Confluence)
+
+The team's daily load-time table (Dashboard, Load-Time, Request/Ticket #, Date, Comments) is built
+from the collector's data on its own Kibana dashboard, **FDB ES Operational Visibility Load-Times**,
+so it is copied rather than typed. Import `kibana/fdb_es_load_times.ndjson` (light theme) or
+`kibana/fdb_es_load_times_dark.ndjson` (dark) through **Stack Management > Saved Objects > Import**, in the space you monitor.
+
+It has three panels:
+
+- **How to use this page**: the steps below, on the page.
+- **Markdown (to copy)**: the table as markdown lines. Click before the first `|`, drag (or shift-click) to
+  after the last `|`, copy, and paste into Confluence, which turns the lines into a table.
+- **The table**: the same rows laid out like the Confluence table, for reading.
+
+One row per monitored dashboard, from its latest result in the time range (default: the last 24 hours).
+Load times are in seconds (`6.6 seconds`, `88 seconds - Overall`); the date and `Time of run: 0730` are those
+of that dashboard's own result, in the browser's time zone. A dashboard that took 6 s or more also lists its
+slowest panels (up to two of 3 s or more). *Request/Ticket #* is left blank for you to fill in.
+
+The first seven rows use the names in the Confluence document (Hardware, Software, Open Misconfigurations,
+Open Vulnerabilities, ...); every other monitored dashboard follows alphabetically under its Kibana title,
+including one added to the monitor later. The names and the thresholds for listing panels are
+`REPORT_NAMES` and `REPORT_MIN_DASHBOARD_S` / `REPORT_MIN_PANEL_S` / `REPORT_MAX_PANELS` in `scripts/monitor_vega.py`;
+regenerate with `python scripts/build_monitor_dashboard.py`. The panels use Kibana's SVG renderer so the text can
+be selected; if the markdown panel will not select, check that renderer first.
 
 ---
 
