@@ -104,3 +104,46 @@ def test_the_yaml_is_loadable_and_passes_the_collectors_own_validation():
     st.collector.thresholds = data
     assert threshold_problems(st) == ([], [])
     assert dashboard_limits(st, "Agency Details")["failed_over_ms"] == 170000
+
+
+# ---------------------------------------------------------------------- excluded periods and the trend
+import argparse
+
+import pytest
+
+
+def test_an_excluded_period_is_a_half_open_range():
+    c = bl.parse_exclusion("2026-12-02/2026-12-13")
+    assert c == {"range": {"@timestamp": {"gte": "2026-12-02", "lt": "2026-12-13"}}}
+    assert bl.parse_exclusion("2026-12-02T08:00:00/2026-12-02T20:00:00")["range"]["@timestamp"]["lt"] == "2026-12-02T20:00:00"
+
+
+@pytest.mark.parametrize("bad", ["2026-12-02", "a/b", "2026-12-13/2026-12-02", "2026-12-02/", "/2026-12-02", "1/2/3"])
+def test_a_bad_exclusion_is_refused(bad):
+    with pytest.raises(argparse.ArgumentTypeError):
+        bl.parse_exclusion(bad)
+
+
+def test_the_excluded_period_is_left_out_of_every_query():
+    ex = [bl.parse_exclusion("2026-12-02/2026-12-13")]
+    for q in (bl.build_total_query(30, ex), bl.build_outage_query(30, 5, ex),
+              bl.build_stats_query(30, 180, [], ex), bl.build_trend_query(30, 180, [], ex)):
+        assert ex[0] in q["query"]["bool"]["must_not"]
+    assert bl.build_total_query(30)["query"]["bool"]["must_not"] == []
+
+
+def test_the_trend_has_a_row_per_dashboard_and_a_column_per_day():
+    def day(label, n, p50):
+        return {"key_as_string": f"2026-{label}T00:00:00.000Z", "doc_count": n, "p": {"values": {"50.0": p50}}}
+    resp = {"aggregations": {"by_dashboard": {"buckets": [
+        {"key": "Steady", "day": {"buckets": [day("12-01", 48, 1000), day("12-02", 48, 1100)]}},
+        {"key": "Stepped", "day": {"buckets": [day("12-01", 48, 9000), day("12-02", 0, 0), day("12-03", 48, 30000)]}}]}}}
+    lines = bl.format_trend(resp).splitlines()
+    assert lines[1].split()[1:] == ["12-01", "12-02", "12-03"]
+    assert lines[2].startswith("Stepped") and lines[2].split()[-3:] == ["9.0", "-", "30.0"]      # slowest first; empty day is "-"
+    assert lines[3].split()[-3:] == ["1.0", "1.1", "-"]
+
+
+def test_the_report_names_the_periods_it_left_out():
+    s = bl.summarise(reply(bucket("A", 10, 300, 500, 900)), 180, 1.5)
+    assert "2026-12-02/2026-12-13" in bl.format_report(s, 45, 48, 180, 20, 0, 1.5, ["2026-12-02/2026-12-13"])
