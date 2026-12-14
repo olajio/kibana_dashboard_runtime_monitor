@@ -689,9 +689,9 @@ Import the ready-made one: `kibana/dashboard_health_monitor.ndjson` (light theme
 Objects > Import** with *Automatically overwrite conflicts*, in the space you monitor. It opens on
 the last 24 hours and carries its own *How to read this dashboard* guide. Regenerate it with
 `python scripts/build_monitor_dashboard.py` after changing the layout. A second dashboard,
-**FDB ES Operational Visibility Load-Times** (`kibana/fdb_es_load_times.ndjson`, or the `_dark` file),
-holds the daily table for Confluence: import it the same way and copy its markdown panel (README, *Daily
-load-time report*). Building your own, the
+**FDB ES Operational Visibility Load-Times** (`kibana/fdb_es_load_times.ndjson`), holds the daily table for
+Confluence: import it the same way, then run `python scripts/publish_report.py` to fill it and copy the table
+(README, *Daily load-time report*). Building your own, the
 useful pieces are:
 
 - Load-time over time — Lens on `load_time_ms`, split by `dashboard_title`.

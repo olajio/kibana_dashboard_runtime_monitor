@@ -42,12 +42,14 @@ src/dhm/
   collector.py                     # Playwright backend (thin driver over collect_core)
   collector_selenium.py            # Selenium fallback backend (same core)
   es_writer.py                     # ES writes with retry/backoff + bulk chunking
+  daily_report.py                  # the daily load-time table (rows and markdown), pure functions
 scripts/
   build_registry.py                # export -> config/dashboards.generated.json
   setup_elasticsearch.py           # apply ILM policy + index template (NOT the index)
   run_collector.py                 # run one collection cycle
   debug_spike.py                   # dump raw panel DOM when selectors drift
   check_access.py                  # verify the secret, the keys and (--verify-write) the write path
+  publish_report.py                # publish the daily load-time table to its Kibana panel (copy it into Confluence)
   baseline.py                      # per-dashboard load-time baseline, suggested limits, daily trend
   build_monitor_dashboard.py       # generate the Kibana dashboard (both themes) from monitor_vega.py
   monitor_vega.py                  # the Vega panels of that dashboard
@@ -59,12 +61,12 @@ es/
   ilm_policy.json                  # retention (rollover monthly / 5gb, delete after 365d)
   api_key_collector_ccs.json       # the API key to create (local + cross-cluster reads)
   api_key_collector.json           # same, without the remote_indices block
+  api_key_report_publisher.json    # the key that may write the daily report panel in Kibana (not the collector's)
   alerting/*.json                  # three Kibana Alerting rule payloads (first version; see epic_tasks.md)
 kibana/
   dashboard_health_monitor.ndjson       # the monitor's own dashboard, light theme (import this)
   dashboard_health_monitor_dark.ndjson  # the same, dark theme
-  fdb_es_load_times.ndjson              # the daily load-time table for Confluence, light theme
-  fdb_es_load_times_dark.ndjson         # the same, dark theme
+  fdb_es_load_times.ndjson              # the daily load-time table for Confluence (follows Kibana's theme)
 command.md                         # copy-paste steps: baseline, rollout, dashboard import
 PRD_SETUP.md                       # setting the monitor up on the prd appserver
 RESUME.md                          # short path back to a clean dry run after time away
@@ -548,29 +550,36 @@ the notification connector once the rule fires and recovers correctly.
 
 ## Daily load-time report (for Confluence)
 
-The team's daily load-time table (Dashboard, Load-Time, Request/Ticket #, Date, Comments) is built
-from the collector's data on its own Kibana dashboard, **FDB ES Operational Visibility Load-Times**,
-so it is copied rather than typed. Import `kibana/fdb_es_load_times.ndjson` (light theme) or
-`kibana/fdb_es_load_times_dark.ndjson` (dark) through **Stack Management > Saved Objects > Import**, in the space you monitor.
+The team's daily load-time table (Dashboard, Load-Time, Request/Ticket #, Date, Comments) is produced from the
+collector's data on its own Kibana dashboard, **FDB ES Operational Visibility Load-Times**, so it is copied
+rather than typed. Import `kibana/fdb_es_load_times.ndjson` through **Stack Management > Saved Objects >
+Import** (it follows Kibana's theme; there is one file).
 
-It has three panels:
+The dashboard holds a short guide and a **Markdown panel** that `scripts/publish_report.py` fills. Kibana shows
+the markdown as a real table, so selecting it and pasting into Confluence or Word gives a real table. (An earlier
+version drew the table with a Vega chart and offered its text for copying; Confluence pasted that as plain
+lines, not as a table.)
 
-- **How to use this page**: the steps below, on the page.
-- **Markdown (to copy)**: the table as markdown lines. Click before the first `|`, drag (or shift-click) to
-  after the last `|`, copy, and paste into Confluence, which turns the lines into a table.
-- **The table**: the same rows laid out like the Confluence table, for reading.
+```bash
+python scripts/publish_report.py --dry-run     # print the table, publish nothing
+python scripts/publish_report.py               # publish it to the dashboard, then refresh the page
+python scripts/publish_report.py --tz America/New_York   # time zone of the date and "Time of run"
+```
 
-One row per monitored dashboard, from its latest result in the time range (default: the last 24 hours).
-Load times are in seconds (`6.6 seconds`, `88 seconds - Overall`); the date and `Time of run: 0730` are those
-of that dashboard's own result, in the browser's time zone. A dashboard that took 6 s or more also lists its
-slowest panels (up to two of 3 s or more). *Request/Ticket #* is left blank for you to fill in.
-
-The first seven rows use the names in the Confluence document (Hardware, Software, Open Misconfigurations,
-Open Vulnerabilities, ...); every other monitored dashboard follows alphabetically under its Kibana title,
-including one added to the monitor later. The names and the thresholds for listing panels are
-`REPORT_NAMES` and `REPORT_MIN_DASHBOARD_S` / `REPORT_MIN_PANEL_S` / `REPORT_MAX_PANELS` in `scripts/monitor_vega.py`;
-regenerate with `python scripts/build_monitor_dashboard.py`. The panels use Kibana's SVG renderer so the text can
-be selected; if the markdown panel will not select, check that renderer first.
+- **One row per dashboard** the monitor has a result for in the last 24 hours (`--hours`), from its latest
+  result. Load times are in seconds (`6.6 seconds`, `88 seconds - Overall`); the date and `Time of run: 0730`
+  are those of that dashboard's own result. A dashboard that took 6 s or more also lists its slowest panels (up to
+  two of 3 s or more). *Request/Ticket #* is left blank for you to fill in.
+- **Names and order.** The first seven rows use the names in the Confluence document (Hardware, Software, Open
+  Misconfigurations, Open Vulnerabilities, ...); every other dashboard follows alphabetically under its Kibana
+  title, including one added to the monitor later. The names and the panel thresholds are in `src/dhm/daily_report.py`.
+- **A separate key.** Writing the panel needs a key that can write visualizations in the space. That is *not* the
+  collector's key (which only reads). Create it with `es/api_key_report_publisher.json` (Kibana
+  `feature_visualize.all` in the one space, nothing in Elasticsearch) and keep it in the AWS secret as
+  `report_kibana_api_key`; for a first test, pass it with `--kibana-api-key`. The script reads Elasticsearch with
+  the collector's key.
+- **Staying current.** The table is as of the last time the script ran. Run it before copying, or schedule it
+  (for example every 30 minutes, a few minutes after the collector). Setup steps are in [`command.md`](command.md).
 
 ---
 

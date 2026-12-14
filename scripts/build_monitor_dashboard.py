@@ -26,12 +26,14 @@ import uuid
 from typing import Any, Dict, List, Optional, Tuple
 
 sys.path.insert(0, os.path.dirname(__file__))
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
 
 import monitor_vega as mv  # noqa: E402
+from dhm import daily_report as dr  # noqa: E402
 
 KIBANA_DIR = os.path.join(os.path.dirname(__file__), "..", "kibana")
 OUTPUTS = {"light": "dashboard_health_monitor.ndjson", "dark": "dashboard_health_monitor_dark.ndjson"}
-REPORT_OUTPUTS = {"light": "fdb_es_load_times.ndjson", "dark": "fdb_es_load_times_dark.ndjson"}
+REPORT_OUTPUTS = {"light": "fdb_es_load_times.ndjson"}      # Markdown follows Kibana's theme: one file
 
 NS = uuid.UUID("5b0f3b8e-6c1c-4d57-9a1e-6f2d1c9d2a10")   # fixed, so every build gives the same ids
 DATA_VIEW_ID = "dashboard-health-monitor"
@@ -407,23 +409,24 @@ def dashboard() -> Dict[str, Any]:
 
 
 # --------------------------------------------------------------------------- the daily report dashboard
-REPORT_HELP = f"""**How to use this page.** The table is the latest result of every monitored dashboard in the time range
-(default: the last 24 hours), in the layout of the daily report, with load times in seconds.
+REPORT_HELP = f"""**How to use this page.** The table is the latest result of every monitored dashboard (a result within the last
+{dr.DEFAULT_HOURS} hours), in the layout of the daily report, with load times in seconds.
 
-1. In the **Markdown** panel below, click just before the first `|` and drag (or shift-click) to just after the last `|`.
-2. Copy, and paste into the Confluence page. Confluence turns the lines into a table.
+1. Run `python scripts/publish_report.py` on the collector host. It fills the table below from the latest results
+   (`--dry-run` prints it without publishing). It can also run on a schedule. Then refresh this page.
+2. In the table, click in the first cell of the header and drag to the last cell of the last row (or select with the
+   mouse), copy, and paste into Confluence or Word. You get a real table.
 3. Fill in *Request/Ticket #* by hand where there is one.
 
-*Date* and *Time of run* are those of each dashboard's own result, in your browser's time zone, so a row that is not
-from today means the collector did not get a result for that dashboard today. Dashboards that took {mv.REPORT_MIN_DASHBOARD_S} s or more
-also list their slowest panels (up to {mv.REPORT_MAX_PANELS}, each {mv.REPORT_MIN_PANEL_S} s or more). Whether a load time is healthy is judged on
-the *Dashboard Health Monitor* dashboard, against each dashboard's own limits.
+*Date* and *Time of run* are those of each dashboard's own result, so a row that is not from today means the collector
+did not get a result for that dashboard today. Dashboards that took {dr.MIN_DASHBOARD_S} s or more also list their slowest panels (up to
+{dr.MAX_PANELS}, each {dr.MIN_PANEL_S} s or more). The table is as of the last time the script ran. Whether a load time is healthy is
+judged on the *Dashboard Health Monitor* dashboard, against each dashboard's own limits.
 """
 
 REPORT_LAYOUT: List[Tuple[str, str, int, int, int, int, bool]] = [
-    ("report-help", "visualization", 0, 0, 48, 6, True),
-    ("report-markdown", "visualization", 0, 6, 48, 20, True),
-    ("report-table", "visualization", 0, 26, 48, 56, True),
+    ("report-help", "visualization", 0, 0, 48, 8, True),
+    ("report-table", "visualization", 0, 8, 48, 34, True),
 ]
 
 
@@ -439,9 +442,9 @@ def report_dashboard() -> Dict[str, Any]:
         "type": "dashboard", "id": REPORT_DASHBOARD_ID, "coreMigrationVersion": CORE,
         "typeMigrationVersion": "10.3.0", "managed": False,
         "attributes": {
-            "title": mv.REPORT_TITLE,
-            "description": "The daily load-time table for Confluence, filled from the latest result of every "
-                           "monitored dashboard. Copy the markdown panel and paste it into the report.",
+            "title": dr.TITLE,
+            "description": "The daily load-time table for Confluence: the latest result of every monitored "
+                           "dashboard, in seconds. Select the table, copy, and paste it into the report.",
             "timeRestore": True, "timeFrom": "now-24h", "timeTo": "now",
             "refreshInterval": {"pause": False, "value": 300000},
             "optionsJSON": json.dumps({"useMargins": True, "syncColors": False, "syncCursor": True,
@@ -456,15 +459,11 @@ def report_dashboard() -> Dict[str, Any]:
 
 
 def build_report(theme: str) -> List[Dict[str, Any]]:
-    """The daily report dashboard: how to use it, the markdown to copy, and the table itself. The Vega panels
-    query the index directly, so no data view is needed."""
-    t = mv.THEMES[theme]
+    """The daily report dashboard: how to use it, and the Markdown panel that scripts/publish_report.py fills.
+    The theme is accepted for symmetry (Markdown follows Kibana's theme), so both files are identical."""
     return [
         markdown("report-help", "How to use this page", REPORT_HELP, 13),
-        vega("report-markdown", "Daily load-time table (markdown, to copy)",
-             "The report rows as markdown lines; select, copy and paste into Confluence.", mv.report_markdown(t)),
-        vega("report-table", mv.REPORT_TITLE, "The daily report table: latest load time of every monitored dashboard, in seconds.",
-             mv.report_table(t)),
+        markdown("report-table", "Daily load-time table", dr.placeholder_markdown(), 12),
         report_dashboard(),
     ]
 
