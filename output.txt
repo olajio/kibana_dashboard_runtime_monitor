@@ -1,0 +1,51 @@
+[root@ip-10-34-43-217 kibana_dashboard_runtime_monitor]# cd /opt/kibana_dashboard_runtime_monitor && git pull origin main
+remote: Enumerating objects: 29, done.
+remote: Counting objects: 100% (29/29), done.
+remote: Compressing objects: 100% (17/17), done.
+remote: Total 23 (delta 14), reused 6 (delta 6), pack-reused 0 (from 0)
+Unpacking objects: 100% (23/23), 12.99 KiB | 1.85 MiB/s, done.
+From https://github.com/olajio/kibana_dashboard_runtime_monitor
+ * branch            main       -> FETCH_HEAD
+   e1ef3f4..a251942  main       -> origin/main
+Updating e1ef3f4..a251942
+Fast-forward
+ 2_weeks_baseline_1.csv |    1 -
+ 2_weeks_baseline_2.csv | 9046 ----------------------------------------------------------------------------------------------------------------------------------------------------------
+ command.md             |   49 +-
+ dev.txt                |    5 +
+ scripts/baseline.py    |  125 ++-
+ tests/test_baseline.py |   43 +
+ 6 files changed, 184 insertions(+), 9085 deletions(-)
+ delete mode 100644 2_weeks_baseline_1.csv
+ delete mode 100644 2_weeks_baseline_2.csv
+ create mode 100644 dev.txt
+[root@ip-10-34-43-217 kibana_dashboard_runtime_monitor]# PYTHONPATH=src .venv/bin/python -c "import dhm; print(dhm.__version__)"      # 0.2.0 (the package lives in src/, so it needs PYTHONPATH)
+0.2.0
+[root@ip-10-34-43-217 kibana_dashboard_runtime_monitor]# .venv/bin/python scripts/run_collector.py --dry-run --out /var/lib/dhm/run.json 2>&1 | tail -30
+Connection: elasticsearch.api_key<-aws-bundle, elasticsearch.base_url<-aws-bundle, kibana.auth.api_key<-elasticsearch.api_key, kibana.base_url<-aws-bundle
+Collecting 22 dashboards for app 'federal_overview' (cluster=fed2, space=fed2) [backend=playwright, browser=msedge, registry=api, selection=linked (hub='Federal Overview' + reachable)]
+  Federal Overview                         ok         5582ms ok=6 not_ok=0
+  Agency Details                           ok        64918ms ok=12 not_ok=0
+  AIM Score Overview                       ok          698ms ok=7 not_ok=0
+  CyHy Overview                            ok         1342ms ok=9 not_ok=0
+  Federal Landing Page                     ok          473ms ok=7 not_ok=0
+  Hardware Overview                        degraded  13615ms ok=7 not_ok=0
+  HVA Devices                              ok          584ms ok=5 not_ok=0
+  HVA Misconfigurations                    ok          236ms ok=3 not_ok=0
+  HVA Software                             ok          404ms ok=3 not_ok=0
+  HVA System Boundaries                    ok          749ms ok=9 not_ok=0
+  HVA Vulnerabilities                      ok         6059ms ok=7 not_ok=0
+  Misconfiguration Overview                ok         8921ms ok=5 not_ok=0
+  Misconfiguration Records                 ok         2761ms ok=4 not_ok=0
+  Priority Risks                           failed   169867ms ok=35 not_ok=0
+  Remediated Vulnerabilities               ok         6064ms ok=13 not_ok=0
+  Remote Cluster Connectivity Status Detai ok          304ms ok=2 not_ok=0
+  SCuBA Overview                           ok         2777ms ok=25 not_ok=0
+  SCuBA Overview - All                     ok         3478ms ok=27 not_ok=0
+  Software Overview                        degraded  98253ms ok=5 not_ok=0
+  SSVC Overview                            ok        47431ms ok=13 not_ok=0
+  Vulnerability Overview                   ok        31512ms ok=6 not_ok=0
+  Vulnerability Records                    ok         3576ms ok=5 not_ok=0
+Saved raw documents to /var/lib/dhm/run.json
+--dry-run: not writing to Elasticsearch
+[root@ip-10-34-43-217 kibana_dashboard_runtime_monitor]# 
