@@ -13,7 +13,7 @@ the collector's key. For a first test it can be given with --kibana-api-key.
 Usage:
     python scripts/publish_report.py --dry-run          # print the table, publish nothing
     python scripts/publish_report.py                    # publish it
-    python scripts/publish_report.py --tz America/New_York
+    python scripts/publish_report.py --tz America/Chicago     # the default is America/New_York
 """
 from __future__ import annotations
 
@@ -70,7 +70,7 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--settings", default="config/settings.yaml")
     ap.add_argument("--hours", type=int, default=dr.DEFAULT_HOURS, help="only dashboards with a result in this many hours")
-    ap.add_argument("--tz", default=None, help="time zone of 'Time of run' and the date, e.g. America/New_York (default: this host's)")
+    ap.add_argument("--tz", default=None, help="time zone of 'Time of run' and the date (default: %s)" % dr.DEFAULT_TIMEZONE)
     ap.add_argument("--dry-run", action="store_true", help="print the table and publish nothing")
     ap.add_argument("--out", default=None, help="also write the markdown to this file")
     ap.add_argument("--kibana-api-key", default=None, help="the publisher key, for a first test (otherwise the AWS secret)")
@@ -97,7 +97,7 @@ def main() -> int:
 
     rows = fetch_rows(es.base_url, es.api_key, tls_verify(settings, es.verify_tls), args.hours, tz)
     text = dr.render_markdown(rows)
-    print(f"{len(rows)} dashboards; times in {args.tz or 'this host' + chr(39) + 's time zone'}", file=sys.stderr)
+    print(f"{len(rows)} dashboards; times in {args.tz or dr.DEFAULT_TIMEZONE}", file=sys.stderr)
     if args.out:
         with open(args.out, "w", encoding="utf-8") as f:
             f.write(text)

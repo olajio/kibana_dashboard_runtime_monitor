@@ -24,6 +24,7 @@ NAMES = [("Federal Overview", "Federal Overview"), ("Priority Risks", "Priority 
 # A dashboard that took at least MIN_DASHBOARD_S lists its slowest panels: up to MAX_PANELS, each of at least MIN_PANEL_S.
 MIN_DASHBOARD_S, MIN_PANEL_S, MAX_PANELS = 6, 3, 2
 DEFAULT_HOURS = 24
+DEFAULT_TIMEZONE = "America/New_York"      # the report is kept in Eastern time, whatever the host or the reader's zone is
 INDEX = "dashboard-health-monitor*"
 TIME_FIELD = "@timestamp"
 
@@ -54,9 +55,8 @@ def seconds(ms: float) -> str:
 
 
 def resolve_timezone(name: Optional[str]) -> dt.tzinfo:
-    """An IANA name such as 'America/New_York', or this machine's own time zone when none is given."""
-    if not name:
-        return dt.datetime.now().astimezone().tzinfo or dt.timezone.utc
+    """An IANA name such as 'America/New_York'; Eastern time (DEFAULT_TIMEZONE) when none is given."""
+    name = name or DEFAULT_TIMEZONE
     try:
         from zoneinfo import ZoneInfo
         return ZoneInfo(name)

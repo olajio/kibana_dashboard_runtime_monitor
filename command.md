@@ -75,11 +75,11 @@ This replaces it.)
 **Stack Management > Saved Objects > Import**, overwrite conflicts. If the earlier version is there, the visualization
 *Daily load-time table (markdown, to copy)* in the library is no longer used and can be deleted.
 
-**2. See the table first, publishing nothing** (on the prd host, as root; use your own time zone):
+**2. See the table first, publishing nothing** (on the prd host, as root). Times are shown in Eastern time (`America/New_York`) by default, wherever you are; `--tz` changes it:
 
 ```bash
 cd /opt/kibana_dashboard_runtime_monitor && git pull origin main
-.venv/bin/python scripts/publish_report.py --dry-run --tz America/New_York
+.venv/bin/python scripts/publish_report.py --dry-run
 ```
 
 It prints the markdown table (one row per dashboard). Check the times and the names.
@@ -90,13 +90,13 @@ Then add it to the AWS secret `federal_store` as a new field **`report_kibana_ap
 they are). This key can write visualizations in the `fed2` space and nothing else; it is not the collector's key.
 
 For a first test you can skip the secret and pass the key once:
-`.venv/bin/python scripts/publish_report.py --tz America/New_York --kibana-api-key '<encoded>'`
+`.venv/bin/python scripts/publish_report.py --kibana-api-key '<encoded>'`
 (it will be in your shell history, so prefer the secret).
 
 **4. Publish, then look at the dashboard**
 
 ```bash
-.venv/bin/python scripts/publish_report.py --tz America/New_York
+.venv/bin/python scripts/publish_report.py
 ```
 
 It prints `Published N rows to the panel ...`. Refresh **FDB ES Operational Visibility Load-Times**: the table is
@@ -110,7 +110,7 @@ schedule it a few minutes after the collector (which runs at :00 and :30 and tak
 Add this line with `sudo crontab -u dhm -e`:
 
 ```cron
-12,42 * * * * cd /opt/kibana_dashboard_runtime_monitor && .venv/bin/python scripts/publish_report.py --tz America/New_York >> /var/log/dhm/publish_report.log 2>&1
+12,42 * * * * cd /opt/kibana_dashboard_runtime_monitor && .venv/bin/python scripts/publish_report.py >> /var/log/dhm/publish_report.log 2>&1
 ```
 
 The scheduled run needs the key in the secret (step 3), not on the command line.

@@ -86,6 +86,13 @@ def test_a_bad_time_zone_is_refused_with_a_hint():
     assert dr.resolve_timezone(None) is not None
 
 
+def test_the_report_defaults_to_eastern_time_whatever_the_host_zone_is():
+    assert dr.DEFAULT_TIMEZONE == "America/New_York"
+    b = bucket("Federal Overview", "2026-12-11T12:30:00Z", 1000)
+    r = dr.rows_from_response(resp(b), dr.resolve_timezone(None))[0]
+    assert r.run == "Time of run: 0730"            # 12:30 UTC is 07:30 in New York in December
+
+
 def test_markdown_is_a_table_with_the_header_a_separator_a_blank_ticket_cell_and_escaped_pipes():
     rows = dr.rows_from_response(resp(bucket("Priority Risks", "2026-12-11T07:30:40Z", 88000, [("a|b", 13000)])), UTC)
     lines = dr.render_markdown(rows).splitlines()

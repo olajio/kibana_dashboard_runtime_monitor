@@ -563,12 +563,12 @@ lines, not as a table.)
 ```bash
 python scripts/publish_report.py --dry-run     # print the table, publish nothing
 python scripts/publish_report.py               # publish it to the dashboard, then refresh the page
-python scripts/publish_report.py --tz America/New_York   # time zone of the date and "Time of run"
+python scripts/publish_report.py --tz America/Chicago   # another time zone for the date and "Time of run"
 ```
 
 - **One row per dashboard** the monitor has a result for in the last 24 hours (`--hours`), from its latest
   result. Load times are in seconds (`6.6 seconds`, `88 seconds - Overall`); the date and `Time of run: 0730`
-  are those of that dashboard's own result. A dashboard that took 6 s or more also lists its slowest panels (up to
+  are those of that dashboard's own result, in Eastern time (`America/New_York`) unless `--tz` says otherwise. A dashboard that took 6 s or more also lists its slowest panels (up to
   two of 3 s or more). *Request/Ticket #* is left blank for you to fill in.
 - **Names and order.** The first seven rows use the names in the Confluence document (Hardware, Software, Open
   Misconfigurations, Open Vulnerabilities, ...); every other dashboard follows alphabetically under its Kibana
