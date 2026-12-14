@@ -192,3 +192,93 @@ def test_the_panels_asked_for_by_name_are_all_on_the_dashboard():
     d = BY_ID[("dashboard", bd.DASHBOARD_ID)]
     on_page = {BY_ID[(r["type"], r["id"])]["attributes"]["title"] for r in d["references"] if ":panel_" in r["name"]}
     assert {"Load time over time", "Latest result per dashboard", "Load time by dashboard (baseline)"} <= on_page
+
+
+# ---------------------------------------------------------------------- the daily report dashboard
+REPORT = bd.build_report("light")
+REPORT_BY_ID = {(o["type"], o["id"]): o for o in REPORT}
+
+
+def _report_specs(objects=REPORT):
+    for o in objects:
+        if o["type"] == "visualization":
+            st = json.loads(o["attributes"]["visState"])
+            if st["type"] == "vega":
+                yield o["attributes"]["title"], json.loads(st["params"]["spec"])
+
+
+def test_the_report_dashboard_has_the_requested_name_and_every_panel_is_wired_up():
+    d = REPORT_BY_ID[("dashboard", bd.REPORT_DASHBOARD_ID)]
+    assert d["attributes"]["title"] == "FDB ES Operational Visibility Load-Times" == mv.REPORT_TITLE
+    panels = json.loads(d["attributes"]["panelsJSON"])
+    assert len(panels) == len(REPORT) - 1
+    for r in d["references"]:
+        assert (r["type"], r["id"]) in REPORT_BY_ID
+    names = {r["name"] for r in d["references"]}
+    assert names == {f"{p['panelIndex']}:{p['panelRefName']}" for p in panels}
+    cells = {(x, g["y"] + dy) for p in panels for g in [p["gridData"]]
+             for x in range(g["x"], g["x"] + g["w"]) for dy in range(g["h"])}
+    assert len(cells) == sum(p["gridData"]["w"] * p["gridData"]["h"] for p in panels)
+    assert all(p["gridData"]["x"] + p["gridData"]["w"] <= 48 for p in panels)
+
+
+def test_the_report_ids_are_stable_and_do_not_clash_with_the_monitor_dashboard():
+    assert [o["id"] for o in bd.build_report("dark")] == [o["id"] for o in REPORT]
+    assert not ({(o["type"], o["id"]) for o in REPORT} & set(BY_ID))
+
+
+def test_the_report_panels_use_svg_so_the_text_can_be_selected_and_copied():
+    specs = dict(_report_specs())
+    assert len(specs) == 2
+    for title, spec in specs.items():
+        assert spec["config"]["kibana"]["renderer"] == "svg", title
+
+
+def test_the_report_queries_only_fields_in_the_index_template():
+    panels = MAPPING["panels"]["properties"]
+    seen = 0
+    for title, spec in _report_specs():
+        for url in _sources(spec):
+            seen += 1
+            assert url["index"] == "dashboard-health-monitor*" and url["%context%"] is True
+            for f in _fields(url["body"]):
+                if f.startswith("panels."):
+                    assert f.split(".", 1)[1] in panels, (title, f)
+                else:
+                    assert f in MAPPING, (title, f)
+    assert seen == 2
+
+
+def test_the_report_has_the_columns_of_the_confluence_table_and_seconds_not_milliseconds():
+    assert mv.REPORT_COLUMNS == ["Dashboard", "Load-Time", "Request/Ticket #", "Date", "Comments"]
+    md = dict(_report_specs())["Daily load-time table (markdown, to copy)"]
+    text = json.dumps(md)
+    assert "| Dashboard | Load-Time | Request/Ticket # | Date | Comments |" in text
+    assert "/ 1000" in text and "' seconds" in text and "Time of run: " in text
+    assert "load_time_ms" in text                        # ... converted from the field, never shown raw
+
+
+def test_every_renamed_row_is_a_monitored_dashboard_and_names_are_not_reused():
+    monitored = {t for t, _ in bd.MONITORED}
+    titles = [t for t, _ in mv.REPORT_NAMES]
+    assert set(titles) <= monitored and len(set(titles)) == len(titles)
+    labels = [label for _, label in mv.REPORT_NAMES]
+    assert len(set(labels)) == len(labels)
+
+
+def test_the_report_themes_differ_only_in_colour():
+    light, dark = bd.build_report("light"), bd.build_report("dark")
+    assert bd.to_ndjson(light) != bd.to_ndjson(dark)
+    swap = {mv.THEMES["dark"][k]: mv.THEMES["light"][k] for k in mv.THEMES["dark"] if k != "band_opacity"}
+    a, b = dict(_report_specs(light)), dict(_report_specs(dark))
+    for title in a:
+        text = json.dumps(b[title])
+        for dark_colour, light_colour in swap.items():
+            text = text.replace(dark_colour, light_colour)
+        assert json.loads(text) == a[title], title
+
+
+def test_the_checked_in_report_files_are_what_the_builder_produces():
+    for theme, filename in bd.REPORT_OUTPUTS.items():
+        path = os.path.join(HERE, "..", "kibana", filename)
+        assert open(path, encoding="utf-8").read() == bd.to_ndjson(bd.build_report(theme)), filename

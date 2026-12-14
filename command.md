@@ -64,6 +64,22 @@ results are still cut off at the old timeout. After Part B they have a 300 s tim
 rm scripts/baseline_new.py
 ```
 
+## Daily load-time table for Confluence
+
+A separate dashboard, **FDB ES Operational Visibility Load-Times**, holds the table the team pastes into
+Confluence each day. Import one file (light or dark, to match your Kibana theme), in the same space, the same
+way as the monitor dashboard below (Stack Management > Saved Objects > Import, overwrite conflicts):
+
+| Your Kibana theme | File |
+|---|---|
+| Light | `kibana/fdb_es_load_times.ndjson` |
+| Dark | `kibana/fdb_es_load_times_dark.ndjson` |
+
+Then **Analytics > Dashboard > FDB ES Operational Visibility Load-Times**. In the *Markdown* panel, click before
+the first `|`, drag to after the last `|`, copy, and paste into Confluence. The table underneath shows the same
+rows laid out like the Confluence table. If the markdown will not select, or Confluence does not turn the lines
+into a table, tell me which; do not upload screenshots of the data to this repository.
+
 ## Part B: roll out per-dashboard thresholds and fail-fast (collector 0.2.0)
 
 **1. Get the code and check it**
