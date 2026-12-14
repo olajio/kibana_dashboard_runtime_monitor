@@ -1,7 +1,56 @@
-# Roll out per-dashboard thresholds and fail-fast (collector 0.2.0)
+# Dashboard Health Monitor: baseline now, then roll out collector 0.2.0
 
-Run on the prd appserver as `root`. Every command names `.venv/bin/python`, so no alias can
-interfere. Nothing here prints a secret.
+Two parts, in this order. Part A needs nothing pulled. Part B is the rollout of PR #74.
+Run everything on the prd appserver as `root`, from `/opt/kibana_dashboard_runtime_monitor`.
+Every command names `.venv/bin/python` by its path, so no shell alias can interfere. Nothing
+here prints a secret. Paste results into chat as text; do not commit them.
+
+## Part A: baseline so far (before pulling anything)
+
+The new `scripts/baseline.py` only needs fields the current index already maps, so it runs
+against the old checkout. Do not run the old `baseline.py`: it does not leave out the outage run,
+results with not-ok panels, or results cut off by the timeout, so its numbers would be skewed.
+
+**A1. Fetch the new script without touching the rest of the checkout**
+
+```bash
+cd /opt/kibana_dashboard_runtime_monitor
+git fetch origin main
+git show origin/main:scripts/baseline.py > scripts/baseline_new.py
+grep -c "outage" scripts/baseline_new.py        # must print a number above 0 (it is the new version)
+```
+
+**A2. Run it** (read-only: three small searches with the collector's key)
+
+```bash
+.venv/bin/python scripts/baseline_new.py --days 30 --timeout-s 180 --min-runs 48 2>&1 | tee /tmp/baseline_report.txt
+```
+
+- `--days 30` covers everything collected so far, including the earlier outage run, which is excluded.
+- `--timeout-s 180` is right because the collector on the server still has the old 180 s timeout.
+- The first lines say how many results were used and how many were left out, and why.
+
+**A3. Optional: the draft `thresholds.yaml`**
+
+```bash
+.venv/bin/python scripts/baseline_new.py --days 30 --timeout-s 180 --yaml > /tmp/thresholds.draft.yaml
+cat /tmp/thresholds.draft.yaml
+```
+
+**A4. Send me the output as text** (`/tmp/baseline_report.txt`, and the draft if you made it). It
+is only dashboard names and numbers.
+
+What to expect: Software Overview and Priority Risks show `raise timeout_ms first` instead of
+limits, because their results are still cut off at 180 s. Everything else should land close to
+the limits already in `config/thresholds.yaml`; tell me about any that moved a lot.
+
+**A5. Clean up**, so the later `git pull` has nothing to conflict with
+
+```bash
+rm scripts/baseline_new.py
+```
+
+## Part B: roll out per-dashboard thresholds and fail-fast (collector 0.2.0)
 
 **1. Get the code and check it**
 
