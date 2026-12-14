@@ -178,14 +178,14 @@ Both use the same object ids, so importing the other one later overwrites the fi
 | **Start here** banner | How to read the page |
 | **1 · Health right now** | Five cards (Overall health, Dashboards checked, Slow by load time, Panels not ok, Last run) and one card per dashboard, worst first, each showing its state, load time and panels ok |
 | **2 · What needs attention now** | Table of dashboards not healthy, with coloured state pills; **Latest result per dashboard** (all 22, sortable); Slowest panels; Panel health heatmap |
-| **3 · Trends and baseline** | **Load time over time** (the trend line, left); Dashboards by collector status; Baseline chart (median to p95 and slowest per dashboard, with the 30 s and 120 s thresholds drawn across it); Latest load time per dashboard; **Load time by dashboard (baseline)** table (runs, median, p95, slowest, not-ok panels); Collector run duration against the 30 minute schedule |
+| **3 · Trends and baseline** | **Load time over time** (the trend line, left); Dashboards by collector status; Baseline chart (median to p95 and slowest per dashboard, with each dashboard's own degraded and failed limit marked on its row); Latest load time per dashboard; **Load time by dashboard (baseline)** table (runs, median, p95, slowest, not-ok panels); Collector run duration against the 30 minute schedule |
 | **4 · Monitored dashboards** | Links to all 22 (they open in space `fed2`) |
 | **5 · Reference** | The rules behind the states |
 
 The states are one word each: **Healthy**, **Slow** (all panels rendered but the load time is over
-the collector's threshold), **Attention** (some panels not ok) and **Action** (half or more not ok).
-Overall health ignores Slow, because the 30 s and 120 s thresholds are global and Software Overview
-would otherwise keep the page red until you settle the baseline.
+that dashboard's own limit in `config/thresholds.yaml`), **Attention** (some panels not ok) and **Action** (half or more not ok).
+Overall health ignores Slow, so a dashboard that is only slower than usual does not turn the page red;
+the Slow count, the cards and the baseline chart show it.
 
 ## Panels brought back from the previous version
 
@@ -199,7 +199,7 @@ status*. If you do not see it, tell me what is in that spot.
 - **Last run** card: turns amber after 45 minutes and red after 90, so a stopped collector shows up.
 - **Collector run duration**: how long each run takes against the 30 minute schedule.
 - **Dashboards by collector status** over time.
-- **Baseline** as a range chart with the thresholds on it, plus the share of results that were ok.
+- **Baseline** as a range chart with each dashboard's own limits on it, plus the share of results that were ok.
 - **Needs attention** table and one card per dashboard, built from each dashboard's *latest* result.
 - Filters renamed with icons: Dashboard and Collector status.
 

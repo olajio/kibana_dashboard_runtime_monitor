@@ -131,7 +131,7 @@ Data stream: `dashboard-health-monitor` (one document per dashboard per cycle).
 ```json
 {
   "@timestamp": "<run timestamp>",
-  "schema_version": 1,
+  "schema_version": 2,
   "app": "federal_overview",
   "cluster": "<single cluster label>",
   "kibana_space": "<space id, default 'default'>",
@@ -141,6 +141,11 @@ Data stream: `dashboard-health-monitor` (one document per dashboard per cycle).
   "dashboard_url": "<url the collector navigated to>",
   "load_time_ms": 0,
   "load_status": "ok | degraded | failed",
+  "degraded_over_ms": 0,
+  "failed_over_ms": 0,
+  "timeout_ms": 0,
+  "load_attempts": 1,
+  "elapsed_ms": 0,
   "load_error": "<dashboard-level failure reason, if any>",
   "expected_data_panels": 0,
   "panel_count": 0,
@@ -240,9 +245,12 @@ browser.
 - **Per-dashboard hard timeout** (default 180s, sized for `time_from=now-30d`
   and heavy dashboards) caps each load so one hung
   dashboard cannot stall the cycle — it is recorded as `failed` and its panels as
-  `timeout`, and we move on. A failed load is retried once (`load_retries`), and an
-  unexpected per-dashboard error is isolated into a `failed` document rather than
-  aborting the run.
+  `timeout`, and we move on. A failed navigation is retried once (`load_retries`); a timeout
+  is not retried, because that only doubles the wait when Kibana is down. After three
+  dashboards in a row fail to load, or when a run passes `max_run_seconds`, the remaining
+  dashboards are written as `failed` with `load_error: "skipped: ..."`, so a run is bounded
+  and still has one document per dashboard. An unexpected per-dashboard error is isolated into
+  a `failed` document rather than aborting the run.
 - **Politeness / request limits**: dashboards load sequentially (`concurrency: 1`)
   with a pause between loads (`inter_request_delay_ms`) so Kibana is not hammered.
 - **ES write resilience**: writes go through a reused HTTP session, retry on
@@ -252,10 +260,12 @@ browser.
 - **Concurrency** stays at 1 by default. We raise it only after measuring browser
   memory on the runner; a small bounded pool keeps the cycle short without hammering
   Kibana.
-- **Load-time thresholds** are configurable (`degraded_over_ms`, `failed_over_ms`).
-  Because a heavy dashboard and a light one have different "normal," we seed
-  per-dashboard baselines from the first week of data and refine the thresholds
-  from there.
+- **Load-time thresholds** are per dashboard (`degraded_over_ms`, `failed_over_ms`, and
+  `timeout_ms`), held in `config/thresholds.yaml`, with the global values as the fallback.
+  Because a heavy dashboard and a light one have different "normal," the limits come from a
+  baseline of what the collector has recorded (`scripts/baseline.py`: outage runs, results with
+  not-ok panels, load errors and timeouts left out; 1.5 x p95 for degraded, twice that for
+  failed) and are reviewed monthly. Each result records the limits it was judged against.
 - **Retention**: an ILM policy on the data stream (default: roll over monthly
   or at 5 GB, delete after 365 days — roughly one year of historical dashboard
   performance) keeps history bounded. The data stream name is

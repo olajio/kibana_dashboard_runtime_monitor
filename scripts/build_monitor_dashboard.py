@@ -195,17 +195,37 @@ hours); the trends and the baseline use every result in the range.
 | State | Meaning |
 |---|---|
 | **Healthy** | every panel rendered and the load time is under that dashboard's own degraded limit |
-| **Slow** | every panel rendered, but the collector rated the load time `degraded` or `failed` against that dashboard's own limits (`config/thresholds.yaml`; {mv.DEGRADED_S} s and {mv.FAILED_S} s for a dashboard with none) |
+| **Slow** | every panel rendered, but the load time reached that dashboard's own degraded or failed limit |
 | **Attention** | some panels were empty, errored, timed out or never appeared |
-| **Action** | half or more of the panels were not ok |
+| **Action** | half or more of the panels were not ok, or the dashboard did not load at all |
 
 **Overall health** is Action if any dashboard is in Action, Attention if any is in Attention, otherwise
-Healthy. Slow dashboards do not change it: load time is judged on the Slow row and in the baseline.
+Healthy. Slow dashboards do not change it, so a dashboard that is merely slower than usual does not turn the
+page red: look at the Slow count, the cards and the baseline.
 
-**Baseline** shows, per dashboard, the median to p95 range and the slowest load over the time range,
-with each dashboard's own degraded (amber) and failed (red) limit marked on its row; a dashboard with no limits of its own,
-or results from before they were recorded, show {mv.DEGRADED_S} s and {mv.FAILED_S} s. Make the time range longer (7 to 14
-days) for it to mean something. Run `python scripts/baseline.py --yaml` on the collector host for suggested limits.
+**Load-time limits are per dashboard.** The 22 dashboards do not share a normal: CyHy Overview loads in about
+a second and Priority Risks in nearly two minutes. Each has its own *degraded* and *failed* limit, set from
+what the collector has recorded for it, and a dashboard with no limits of its own uses {mv.DEGRADED_S} s and
+{mv.FAILED_S} s. The limits are in `config/thresholds.yaml` in the repository, are reviewed monthly, and are
+recorded in every result, so an old result is judged by the limits that applied when it was taken. Software
+Overview and Priority Risks have a longer timeout (300 s) and provisional limits until enough uncapped
+results exist.
+
+**Cards.** Each card shows the state, the load time of the latest result, and the panels that rendered
+against all panels on the dashboard. That total counts every panel, including text and link panels, whereas
+the collector checks only the data panels, so it can be larger than the collector's own `ok=` count.
+
+**Baseline** shows, per dashboard, the median to p95 range (the blue bar, dot at the median) and the slowest
+load (grey tick) over the time range, with the dashboard's own degraded limit (amber) and failed limit (red)
+marked on its row. Hover a row for the numbers. Results from before the limits were recorded, and dashboards
+without limits of their own, show {mv.DEGRADED_S} s and {mv.FAILED_S} s. Make the time range longer (7 to 14
+days) for it to mean something. A dashboard whose bar drifts towards its amber mark is getting slower: run
+`python scripts/baseline.py --trend` on the collector host to see the median per day, and
+`python scripts/baseline.py --yaml` for suggested limits.
+
+**If the platform is down,** the collector does not wait out a timeout for each dashboard. After three
+dashboards in a row fail to load it records the rest as failed (their error starts `skipped:`), so every run
+still has 22 results, and the page shows Action.
 
 **Last run** turns amber after {mv.STALE_OK_MIN} minutes and red after {mv.STALE_WARN_MIN}: the collector missed runs.
 
