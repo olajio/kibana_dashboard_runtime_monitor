@@ -79,21 +79,37 @@ thresholds`; a dashboard named there that Kibana does not return is a WARNING. L
 `(skipped)` rows: there should be none.
 
 **2. Update the index template** (new fields `degraded_over_ms`, `failed_over_ms`, `timeout_ms`,
-`load_attempts`, `elapsed_ms`)
+`load_attempts`, `elapsed_ms`). This must happen BEFORE the rollover in step 3: a new backing
+index copies the template as it is at that moment, and a rollover done first creates an index
+without the new fields (this happened on 14 Dec; the fix is to apply the template and roll over again).
 
 ```bash
 sudo -u dhm env HOME=/var/lib/dhm bash -c \
   'cd /opt/kibana_dashboard_runtime_monitor && .venv/bin/python scripts/setup_elasticsearch.py'
 ```
 
-If it answers 403, the collector key lacks `manage_index_templates`: have an admin run the same
-script, or paste `es/index_template.json` into Dev Tools as `PUT _index_template/dashboard-health-monitor`.
+It must print `Applied index template: dashboard-health-monitor`. If it answers 403, the collector
+key lacks `manage_index_templates`: an admin runs the same script, or pastes the contents of
+`es/index_template.json` (open it on GitHub) into Dev Tools as
+`PUT _index_template/dashboard-health-monitor`.
 
-**3. Roll the data stream over** (an admin, in Dev Tools on `cdm-fdb`). The template only applies to
-new backing indices, and the new fields are searchable only in those.
+Check that the template now has the fields (Dev Tools). The answer must list all five names:
+
+```
+GET _index_template/dashboard-health-monitor?filter_path=index_templates.index_template.template.mappings.properties.degraded_over_ms,index_templates.index_template.template.mappings.properties.failed_over_ms,index_templates.index_template.template.mappings.properties.timeout_ms,index_templates.index_template.template.mappings.properties.load_attempts,index_templates.index_template.template.mappings.properties.elapsed_ms
+```
+
+**3. Roll the data stream over** (an admin, in Dev Tools on `cdm-fdb`), only after step 2 is verified.
+The template only applies to new backing indices, and the new fields are searchable only in those.
 
 ```
 POST dashboard-health-monitor/_rollover
+```
+
+Then check the new index has them (the answer lists the index with the five fields):
+
+```
+GET dashboard-health-monitor/_mapping/field/degraded_over_ms,failed_over_ms,timeout_ms,load_attempts,elapsed_ms
 ```
 
 **4. Run the collector once, then let the schedule carry on**
