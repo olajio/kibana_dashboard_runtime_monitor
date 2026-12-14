@@ -1,0 +1,4 @@
+GET dashboard-health-monitor/_search
+{"size":2,"track_total_hits":true,"sort":[{"@timestamp":"desc"}],
+ "query":{"exists":{"field":"degraded_over_ms"}},
+ "_source":["dashboard_title","load_status","load_time_ms","degraded_over_ms","failed_over_ms","timeout_ms","load_attempts","elapsed_ms","collector_version","schema_version"]}
