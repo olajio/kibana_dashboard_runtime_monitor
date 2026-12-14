@@ -66,19 +66,54 @@ rm scripts/baseline_new.py
 
 ## Daily load-time table for Confluence
 
-A separate dashboard, **FDB ES Operational Visibility Load-Times**, holds the table the team pastes into
-Confluence each day. Import one file (light or dark, to match your Kibana theme), in the same space, the same
-way as the monitor dashboard below (Stack Management > Saved Objects > Import, overwrite conflicts):
+A separate dashboard, **FDB ES Operational Visibility Load-Times**, holds the table the team pastes into Confluence
+each day. A script fills its Markdown panel from the latest results; Kibana shows it as a real table, so you
+select it, copy, and paste. (The first version offered text lines to copy; Confluence pasted them as plain text.
+This replaces it.)
 
-| Your Kibana theme | File |
-|---|---|
-| Light | `kibana/fdb_es_load_times.ndjson` |
-| Dark | `kibana/fdb_es_load_times_dark.ndjson` |
+**1. Import the dashboard** (one file, any theme): download `kibana/fdb_es_load_times.ndjson`, then in the same space
+**Stack Management > Saved Objects > Import**, overwrite conflicts. If the earlier version is there, the visualization
+*Daily load-time table (markdown, to copy)* in the library is no longer used and can be deleted.
 
-Then **Analytics > Dashboard > FDB ES Operational Visibility Load-Times**. In the *Markdown* panel, click before
-the first `|`, drag to after the last `|`, copy, and paste into Confluence. The table underneath shows the same
-rows laid out like the Confluence table. If the markdown will not select, or Confluence does not turn the lines
-into a table, tell me which; do not upload screenshots of the data to this repository.
+**2. See the table first, publishing nothing** (on the prd host, as root; use your own time zone):
+
+```bash
+cd /opt/kibana_dashboard_runtime_monitor && git pull origin main
+.venv/bin/python scripts/publish_report.py --dry-run --tz America/New_York
+```
+
+It prints the markdown table (one row per dashboard). Check the times and the names.
+
+**3. Create the key that may write the panel** (Dev Tools on `cdm-fdb`, once). Paste the contents of
+`es/api_key_report_publisher.json` after `POST /_security/api_key`, and copy the `encoded` value from the answer.
+Then add it to the AWS secret `federal_store` as a new field **`report_kibana_api_key`** (the other fields stay as
+they are). This key can write visualizations in the `fed2` space and nothing else; it is not the collector's key.
+
+For a first test you can skip the secret and pass the key once:
+`.venv/bin/python scripts/publish_report.py --tz America/New_York --kibana-api-key '<encoded>'`
+(it will be in your shell history, so prefer the secret).
+
+**4. Publish, then look at the dashboard**
+
+```bash
+.venv/bin/python scripts/publish_report.py --tz America/New_York
+```
+
+It prints `Published N rows to the panel ...`. Refresh **FDB ES Operational Visibility Load-Times**: the table is
+there. Select it (click in the first header cell and drag to the last cell of the last row), copy, and paste into a
+scratch Confluence page. A 401 or 403 means the key cannot write visualizations in the space (step 3); a 404, that
+the Kibana URL or space is wrong.
+
+**5. Keep it current** (optional). The table is as of the last run, so either run step 4 before you copy, or
+schedule it a few minutes after the collector (which runs at :00 and :30 and takes 6 to 8 minutes):
+
+Add this line with `sudo crontab -u dhm -e`:
+
+```cron
+12,42 * * * * cd /opt/kibana_dashboard_runtime_monitor && .venv/bin/python scripts/publish_report.py --tz America/New_York >> /var/log/dhm/publish_report.log 2>&1
+```
+
+The scheduled run needs the key in the secret (step 3), not on the command line.
 
 ## Part B: roll out per-dashboard thresholds and fail-fast (collector 0.2.0)
 

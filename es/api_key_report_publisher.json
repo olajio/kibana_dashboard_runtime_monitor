@@ -1,0 +1,19 @@
+{
+  "name": "dashboard_health_report_publisher",
+  "expiration": "365d",
+  "role_descriptors": {
+    "dhm_report_publisher": {
+      "applications": [
+        {
+          "application": "kibana-.kibana",
+          "privileges": [
+            "feature_visualize.all"
+          ],
+          "resources": [
+            "space:fed2"
+          ]
+        }
+      ]
+    }
+  }
+}

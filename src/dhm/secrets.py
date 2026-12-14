@@ -71,6 +71,8 @@ _BUNDLE_ALIASES: Dict[str, Tuple[str, ...]] = {
     "api_key": ("ans_dashboard_health_monitor", "api_key", "apikey", "es_api_key",
                 "elasticsearch_api_key"),
     "kibana_api_key": ("kibana_api_key", "kibanaapikey", "kbn_api_key"),
+    # a SEPARATE key that may write the daily report panel in Kibana; never the collector's key
+    "report_api_key": ("report_kibana_api_key", "report_api_key"),
 }
 
 
