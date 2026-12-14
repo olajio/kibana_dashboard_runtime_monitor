@@ -162,6 +162,18 @@ Success reads `Applied ILM policy: dashboard-health-monitor`,
 first command means the key lacks `manage_ilm` or `manage_index_templates`; the doc's step 8
 has the admin-key variant that keeps the key out of shell history.
 
+## 7b. Per-dashboard limits and upgrading an existing host
+
+`config/thresholds.yaml` is part of the checkout and is read from the folder of `settings.yaml`,
+so a fresh clone already has the limits; nothing is added to `settings.yaml`. To change a
+dashboard's limits, edit that file, commit it, and `git pull` on the host; the next run uses them.
+`python scripts/baseline.py --help` and the README section *Load-time limits (per dashboard)*
+explain how the numbers are chosen.
+
+A host that was set up before collector 0.2.0 needs the rollout in `command.md`: pull, apply the
+index template with `scripts/setup_elasticsearch.py`, check it, and only then have an
+administrator roll the data stream over, so that the new fields are searchable.
+
 ## 8. Deploy with Ansible Automation Platform (doc step 9)
 
 Only after step 7 is clean. The inventory group `dhm_runners` must contain the prd appserver

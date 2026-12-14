@@ -415,7 +415,9 @@ a historical trend. Delivered across the Tasks below.
 *Plan Phase 5. Elasticsearch Query rule type.*
 
 ### DHM-15 — Seed per-dashboard load-time baselines
-- **Type:** Task · **Size:** S
+- **Type:** Task · **Size:** S · **Status:** Done (Dec 2026) — superseded by Task 5 in
+  [`epic_tasks.md`](epic_tasks.md): per-dashboard limits in `config/thresholds.yaml`, set from
+  `scripts/baseline.py`
 - **Description:** From the first week of data, compute per-dashboard baseline load
   times and tune `degraded_over_ms` / `failed_over_ms`.
 - **Acceptance criteria:**

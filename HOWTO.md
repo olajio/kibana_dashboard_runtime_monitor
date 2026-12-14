@@ -309,6 +309,10 @@ Edit `config/settings.yaml`:
 - Leave `elasticsearch.api_key` **empty** — we supply it per-run (test) or via AWS
   (prod).
 
+- Per-dashboard load-time limits are not set here: they live in `config/thresholds.yaml`, which
+  is committed and read from the folder of `settings.yaml` (see the README, *Load-time limits
+  (per dashboard)*). `collector.thresholds` in `settings.yaml` can override an entry.
+
 **Do not commit `config/settings.yaml`** — it is git-ignored.
 
 ---
@@ -642,7 +646,10 @@ more than the collector key's read access (Kibana alerting write privileges), so
 an admin credential here rather than the key from §0.1.
 
 Rules: load degraded/failed, any unhealthy panel (`panels_not_ok > 0`), and a
-collector dead-man's-switch. **Validate each rule fires before attaching
+collector dead-man's-switch. These three payloads are the first version. The planned
+alerts (persistence conditions, one message per rule, a heartbeat outside the cluster) are
+specified in [`epic_tasks.md`](epic_tasks.md); the load-time one waits for the per-dashboard
+limits to settle. **Validate each rule fires before attaching
 notifications** (Kibana → Stack Management → Rules → Run rule).
 
 ---
@@ -676,6 +683,13 @@ first — the data stream is created by the first `_bulk` write, not by
 `setup_elasticsearch.py`. Then reload the picker.
 
 ### 6.2 Build the dashboard
+
+Import the ready-made one: `kibana/dashboard_health_monitor.ndjson` (light theme) or
+`kibana/dashboard_health_monitor_dark.ndjson` (dark), through **Stack Management > Saved
+Objects > Import** with *Automatically overwrite conflicts*, in the space you monitor. It opens on
+the last 24 hours and carries its own *How to read this dashboard* guide. Regenerate it with
+`python scripts/build_monitor_dashboard.py` after changing the layout. Building your own, the
+useful pieces are:
 
 - Load-time over time — Lens on `load_time_ms`, split by `dashboard_title`.
 - Per-panel render time — Lens on nested `panels.render_ms`, split by
@@ -712,12 +726,23 @@ into the new stream before deleting.
 ## Operational notes (built in)
 
 - **Timeouts:** each dashboard is capped at `collector.dashboard_timeout_ms`
-  (180s, sized for `time_from=now-30d` and heavy dashboards); a hung dashboard is
-  recorded `failed` and the cycle continues.
+  (180s, sized for `time_from=now-30d` and heavy dashboards) unless it has its own
+  `timeout_ms` in `config/thresholds.yaml` (Software Overview and Priority Risks: 300s); a
+  hung dashboard is recorded `failed` and the cycle continues.
+- **Load-time limits per dashboard:** `load_status` is judged against each dashboard's own
+  `degraded_over_ms` / `failed_over_ms` (`config/thresholds.yaml`, falling back to the global
+  30s / 120s). Every result records the limits it was judged against. How to set and review
+  them is in the README, *Load-time limits (per dashboard)*; `scripts/baseline.py` computes
+  them from the data.
+- **Failing fast:** a timeout is not retried (`retry_on_timeout: false`); after
+  `consecutive_failure_limit` (3) dashboards in a row fail to load, the rest of the run is
+  written as `failed` with `load_error: "skipped: ..."`; no new dashboard starts after
+  `max_run_seconds` (1500). Every run still writes one document per dashboard.
 - **Politeness / request limits:** `collector.inter_request_delay_ms` (500ms) paces
   loads so Kibana is not hammered; dashboards load sequentially by default
   (`concurrency: 1`).
-- **Retries:** a failed dashboard load is retried `collector.load_retries` (1) time;
+- **Retries:** a failed dashboard load is retried `collector.load_retries` (1) time, except a
+  timeout (see *Failing fast*);
   ES writes retry on 429/5xx/connection errors with exponential backoff
   (`elasticsearch.max_retries`, `retry_backoff_s`), honouring `Retry-After`.
 - **Bulk sizing:** documents are written in chunks of `elasticsearch.bulk_chunk_size`
@@ -740,6 +765,15 @@ into the new stream before deleting.
   supports current Python releases; make sure the environment is on that pinned
   version (`pip install -r requirements.txt` again, in a clean virtualenv), and
   confirm Python is 3.10+.
+- **`invalid per-dashboard thresholds` when the collector starts** — an entry in
+  `config/thresholds.yaml` is wrong; the message names it. See the README, *Load-time limits*.
+- **Rows ending `(skipped)`** — the circuit breaker or the run-time cap fired (3 dashboards in a
+  row failed to load, or the run passed `max_run_seconds`). Look at the first failed dashboard's
+  `load_error`; Kibana is usually down or very slow.
+- **A dashboard reads `degraded`/`failed` every run** — it has no limits of its own or they are
+  too tight: `python scripts/baseline.py --trend` then `--yaml`, and review the result.
+- **The per-dashboard fields are not searchable** — the template must be applied before the
+  data stream is rolled over; apply it, verify, roll over again (README, *Load-time limits*).
 - **All panels `timeout`/`missing`** — DOM selectors don't match this Kibana
   version. Everything version-specific is in `src/dhm/selectors.py`; adjust it and
   re-run the spike (step 3A.2). To see exactly what the browser sees on this

@@ -29,6 +29,7 @@ requirements.txt                   # base deps (Playwright backend + boto3 for A
 requirements-selenium.txt          # extra deps for the Selenium fallback backend
 config/
   settings.example.yaml            # copy to settings.yaml (git-ignored) and fill in
+  thresholds.yaml                  # per-dashboard load-time limits and timeouts (loaded with settings.yaml)
   dashboards.generated.json        # registry, produced from the export
 src/dhm/
   config.py                        # settings + env overrides
@@ -46,6 +47,10 @@ scripts/
   setup_elasticsearch.py           # apply ILM policy + index template (NOT the index)
   run_collector.py                 # run one collection cycle
   debug_spike.py                   # dump raw panel DOM when selectors drift
+  check_access.py                  # verify the secret, the keys and (--verify-write) the write path
+  baseline.py                      # per-dashboard load-time baseline, suggested limits, daily trend
+  build_monitor_dashboard.py       # generate the Kibana dashboard (both themes) from monitor_vega.py
+  monitor_vega.py                  # the Vega panels of that dashboard
 deploy/
   dhm-deploy.yml                   # Ansible playbook: checkout, venv, settings, cron, logrotate
   settings.prod.yaml.j2            # rendered settings.yaml — no endpoints, no credentials
@@ -54,8 +59,15 @@ es/
   ilm_policy.json                  # retention (rollover monthly / 5gb, delete after 365d)
   api_key_collector_ccs.json       # the API key to create (local + cross-cluster reads)
   api_key_collector.json           # same, without the remote_indices block
-  alerting/*.json                  # three Kibana Alerting rule payloads
-tests/                             # unit tests (118, no live cluster needed)
+  alerting/*.json                  # three Kibana Alerting rule payloads (first version; see epic_tasks.md)
+kibana/
+  dashboard_health_monitor.ndjson       # the monitor's own dashboard, light theme (import this)
+  dashboard_health_monitor_dark.ndjson  # the same, dark theme
+command.md                         # copy-paste steps: baseline, rollout, dashboard import
+PRD_SETUP.md                       # setting the monitor up on the prd appserver
+RESUME.md                          # short path back to a clean dry run after time away
+epic_tasks.md                      # the alerting epic and its tasks, Jira format
+tests/                             # unit tests (233, no live cluster needed)
 ```
 
 The stages below run in order. Stages 1–4 stand up the collector; Stages 5–6
@@ -383,6 +395,87 @@ curl -s "$ES_URL/dashboard-health-monitor/_search?size=1" \
 
 ---
 
+## Load-time limits (per dashboard)
+
+`load_status` (`ok | degraded | failed`) is decided per dashboard, against that dashboard's own
+limits, because the 22 dashboards do not share a normal: CyHy Overview loads in about a second,
+Priority Risks in nearly two minutes. One global pair of limits would leave the slow ones
+degraded on every run and the fast ones unable to show a regression.
+
+**How a result is rated**, first match wins:
+
+| Rating | When |
+|---|---|
+| `failed` | the dashboard did not load (`load_error`), any panel is in a Kibana error state, `failed_not_ok_pct` (50) or more of its panels are not ok, or the load time reached its `failed_over_ms` |
+| `degraded` | any panel is not ok (empty, timeout, missing), or the load time reached its `degraded_over_ms` |
+| `ok` | otherwise |
+
+**Where the limits come from.** Three values per dashboard, all in milliseconds:
+
+| Key | Meaning | Global default |
+|---|---|---|
+| `degraded_over_ms` | load time at which the dashboard is rated `degraded` | 30000 |
+| `failed_over_ms` | load time at which it is rated `failed` | 120000 |
+| `timeout_ms` | the most the collector waits for it before giving up | `collector.dashboard_timeout_ms`, 180000 |
+
+They are read from `config/thresholds.yaml` (next to `settings.yaml`) and from the optional
+`collector.thresholds` map in `settings.yaml`; an inline entry wins over the file. A dashboard with
+no entry, or an entry that leaves a key out, uses the global value for that key. Entries are keyed
+by dashboard title:
+
+```yaml
+thresholds:
+  "Agency Details": {degraded_over_ms: 125000, failed_over_ms: 170000}
+  "Software Overview": {degraded_over_ms: 205000, failed_over_ms: 290000, timeout_ms: 300000}
+```
+
+The collector checks them at start-up and refuses to run when `failed_over_ms` is below
+`degraded_over_ms`, a value is not a positive whole number, or a key is not one of the three. It warns when `failed_over_ms` is at
+or above the dashboard's timeout (it could never fire) and when an entry names a dashboard the run
+does not collect (renamed or removed).
+
+**What each result records.** Schema version 2 adds `degraded_over_ms`, `failed_over_ms`,
+`timeout_ms`, `load_attempts` and `elapsed_ms` to every document, so an old result stays readable
+after the limits are retuned. `load_time_ms` is the time of the last attempt; `elapsed_ms` is the
+wall time of all of them. The index template maps these fields, so a new backing index is needed
+before they are searchable: apply the template with `scripts/setup_elasticsearch.py`, **then** roll
+the data stream over (an administrator, `POST dashboard-health-monitor/_rollover`). In that order:
+a rollover done first creates an index without the fields. Results from before the rollover do not
+have them.
+
+**Setting and reviewing the limits.** `scripts/baseline.py` reads what the collector has written and
+suggests limits. It describes *normal* behaviour, so it leaves out outage runs (several dashboards
+not ok in the same run), results with not-ok panels or a load error, and results cut off by the
+timeout, and it reports p50, p95 and p99 rather than the maximum.
+
+```bash
+python scripts/baseline.py --days 14 --timeout-s 180            # the table
+python scripts/baseline.py --days 14 --timeout-s 180 --yaml     # a thresholds.yaml draft
+python scripts/baseline.py --trend --days 45                    # median per dashboard per day
+python scripts/baseline.py --days 45 --exclude 2026-12-02/2026-12-13   # leave out a slow period
+```
+
+`degraded` is 1.5 x p95 and `failed` is twice that, both rounded up to 5 seconds, so a fast
+dashboard never gets a limit under 5 seconds. A dashboard whose limit would not fit under its
+timeout is reported as needing a longer `timeout_ms` first; give it one, collect for two weeks,
+then run the script again with `--timeout-s` set to the new timeout. Use a recent window: several
+dashboards have been getting slower week by week, and limits set from old data flag today's normal.
+Rerun it monthly, after a Kibana upgrade, and after a large data change. `--trend` is how a slow
+period (an incident, a data load, a change since reverted) is found so that it can be left out of
+a baseline with `--exclude`; that option applies to every dashboard.
+
+**Failing fast.** When Kibana is unreachable, waiting out a timeout on each of 22 dashboards would
+take over an hour. The collector therefore does not retry a timed-out dashboard
+(`collector.retry_on_timeout: false`; `load_retries` still covers navigation errors), stops after
+`consecutive_failure_limit` (3) dashboards in a row fail to load, and starts no new dashboard after
+`max_run_seconds` (1500). Dashboards not attempted are still written, as `failed` with
+`load_error: "skipped: ..."` and `load_attempts: 0`, so every run has one document per dashboard and
+the count-based alerts keep working.
+
+The rollout steps for an existing host are at the top of [`command.md`](command.md).
+
+---
+
 ## Testing
 
 Unit tests cover the two browser-free, high-risk pieces and run in under a second:
@@ -403,6 +496,13 @@ python -m pytest -q
   Secrets Manager payload parsing (plain string / JSON), no AWS required.
 - `tests/test_es_writer.py` — retry/backoff on 429/5xx/connection errors and bulk
   chunking, with fake HTTP sessions.
+- `tests/test_thresholds.py` — per-dashboard limits and their fallback, validation, loading
+  `config/thresholds.yaml`, the schema v2 fields, timeouts not retried, the failure streak
+  and run-time cap, and the shape of skipped documents.
+- `tests/test_baseline.py` — what `baseline.py` leaves out, the limits it suggests, excluded
+  periods and the trend table.
+- `tests/test_monitor_dashboard.py` — the generated Kibana dashboard: every panel, reference
+  and field agrees, and the two themes differ only in colour.
 
 Only the browser plumbing in `collector.py` / `collector_selenium.py` needs a live
 Kibana/ES; it is validated by the Stage 4 dry run and live run above.
@@ -424,7 +524,9 @@ for rule in es/alerting/*.json; do
 done
 ```
 
-- `load_time_rule.json` — fires when any dashboard is `degraded`/`failed`.
+- `load_time_rule.json` — fires when any dashboard is `degraded`/`failed`. Since `load_status` is
+  now judged per dashboard, this is meaningful, but a single result can be a blip: the planned
+  version in [`epic_tasks.md`](epic_tasks.md) (Task 6) requires the condition to persist.
 - `panel_health_rule.json` — fires when any dashboard has `panels_not_ok > 0`.
 - `dead_mans_switch_rule.json` — fires when no document is written within 2x the
   cadence (set `timeWindowSize` to 2x the real cron interval).
@@ -440,7 +542,16 @@ the notification connector once the rule fires and recovers correctly.
 
 1. In Kibana, create a **data view** over `dashboard-health-monitor`
    (time field `@timestamp`).
-2. Build a dashboard with:
+2. Import the ready-made dashboard instead of building one: `kibana/dashboard_health_monitor.ndjson`
+   (light theme) or `kibana/dashboard_health_monitor_dark.ndjson` (dark), through **Stack
+   Management > Saved Objects > Import**, choosing *Automatically overwrite conflicts*. It has:
+   - an overall health banner, a card per dashboard and a *What needs attention now* table;
+   - the load time of each dashboard against its own degraded and failed limits;
+   - collector status over time, run duration and the age of the last run;
+   - the slowest panels and the panel health of each dashboard;
+   - a *How to read this dashboard* guide on the page.
+   Regenerate it after changing the layout with `python scripts/build_monitor_dashboard.py`.
+   To build your own instead, the useful pieces are:
    - Load time over time, split by `dashboard_title` (line).
    - Per-panel render time (use the nested `panels` — a Lens on `panels.render_ms`
      split by `panels.panel_title`).
@@ -460,9 +571,11 @@ environment):
 */20 * * * * cd /opt/dhm && /opt/dhm/.venv/bin/python scripts/run_collector.py >> /var/log/dhm.log 2>&1
 ```
 
-The per-dashboard hard timeout (`collector.dashboard_timeout_ms`, default 180s)
-ensures one hung dashboard never stalls the cycle. Raise `collector.concurrency`
-only after measuring browser memory on the runner.
+The per-dashboard hard timeout (`collector.dashboard_timeout_ms`, default 180s, or a
+dashboard's own `timeout_ms`) ensures one hung dashboard never stalls the cycle, and
+`collector.max_run_seconds` (1500) keeps a run from overlapping the next one. A run takes
+about 6 to 8 minutes. Raise `collector.concurrency` only after measuring browser memory on
+the runner.
 
 ---
 
@@ -471,6 +584,19 @@ only after measuring browser memory on the runner.
 - **All panels come back `timeout` or `missing`** — the DOM selectors do not match
   this Kibana version. Everything version-specific is in `src/dhm/selectors.py`;
   update it there and re-run the Stage 3 spike. Nothing else should need changing.
+- **`invalid per-dashboard thresholds` at start-up** — an entry in `config/thresholds.yaml` or
+  `collector.thresholds` is wrong (the message names it): `failed_over_ms` must not be below
+  `degraded_over_ms`, every value is a positive whole number of milliseconds, and the only keys
+  are `degraded_over_ms`, `failed_over_ms` and `timeout_ms`.
+- **Rows ending `(skipped)`, `load_error: "skipped: ..."`** — the collector gave up on the rest of
+  the run because 3 dashboards in a row failed to load, or the run passed `max_run_seconds`.
+  Kibana is usually down or very slow; the first failed dashboard's `load_error` says why.
+- **A dashboard reads `degraded` or `failed` on every run** — its limits are the global ones or
+  too tight. Check the trend (`baseline.py --trend`) and, if it is simply a slow dashboard, give it
+  its own entry in `config/thresholds.yaml`.
+- **The new fields (`degraded_over_ms`, ...) are not searchable** — the index template was not
+  applied before the data stream was rolled over. Apply it with `scripts/setup_elasticsearch.py`,
+  verify, then roll over again (README, *Load-time limits*).
 - **Navigation/auth failures (`load_error` set)** — check the auth method and that
   the credential can read the space. For `cookie` auth, confirm the session cookie
   is still valid.

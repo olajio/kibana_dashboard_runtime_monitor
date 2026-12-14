@@ -44,8 +44,9 @@ Dependencies and risks:
 - The Kibana alerts run in the cluster they watch. If Elasticsearch or Kibana is down, none of them
   fires. Task 4 covers that.
 - ES|QL rules (Task 2) must be available in the production Kibana; a fallback is given there.
-- Software Overview takes 92 to 169 seconds against a 180 second per-dashboard timeout, so its
-  threshold needs care (Task 5).
+- Software Overview and Priority Risks take 90 to 170 seconds against the old 180 second timeout.
+  They now have a 300 second timeout and provisional limits (Task 5, status below); replace those
+  with real ones from about 28 December.
 
 ## Acceptance Criteria
 - Tasks 1 to 6 are done.
@@ -126,6 +127,12 @@ Rule design:
   ```
 - The rule fires when the query returns a row. With no results at all, `dashboards` is 0, so a
   stopped collector fires too. There is no separate "stopped" rule.
+- **A skipped run still counts.** When the collector gives up on a run (three dashboards in a row
+  failed to load, or the 25-minute run cap), it writes the rest as `failed` with
+  `load_error: "skipped: ..."`, so all 22 dashboards are present and this rule does not fire. That
+  situation is a platform problem, not a stopped collector. Skipped results have every panel
+  marked missing, so `panels_not_ok > 0` matches them and Task 3 reports the outage, once the
+  condition has persisted; its message should show `load_error`, which says `skipped: ...`.
 - **Why 65 minutes:** two schedule periods (30 minutes each) plus a run (about 7 minutes) plus slack.
   A dashboard missing from one run but present in the previous one does not fire, so a single failed
   load never pages anyone.
@@ -266,10 +273,23 @@ Work:
 Rollout: ship the code with an empty map (statuses unchanged), then add the values after the
 two-week baseline.
 
+Status on 14 December 2026: the code and the first values are built and live (collector 0.2.0).
+- Done: the per-dashboard map (`config/thresholds.yaml`, with `collector.thresholds` as an
+  override), validation, the five new fields in every result (schema version 2) and in the index
+  template, `scripts/baseline.py --yaml`, `--exclude` and `--trend`, the baseline chart and the
+  guide on the dashboard, and tests. Limits for 20 dashboards come from the last 14 days.
+- Decided: Software Overview and Priority Risks get a 300 second timeout. "Overall health" does
+  not include the Slow state; the Slow row and the baseline chart show it.
+- Open: Software Overview and Priority Risks have provisional limits (the formula applied to a
+  p95 capped by the old timeout). Replace them from about 28 December with
+  `scripts/baseline.py --days 14 --timeout-s 300 --yaml`. Put the review date in the runbook and
+  repeat monthly: several dashboards are getting slower week by week.
+- Open: backtest Task 6 against the final limits, and record the review date.
+
 ### Acceptance Criteria
 - Shipped first with an empty map: every status is identical to what it would have been before.
 - A test override changes one dashboard's status, and the applied thresholds appear in its result
-  document.
+  document. (Met by `tests/test_thresholds.py`.)
 - Validation works: `failed` below `degraded` is rejected, and a `failed` at or above the timeout warns.
 - The index template has the two new fields, the data stream has been rolled over, and new results show
   them as searchable fields.

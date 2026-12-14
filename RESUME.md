@@ -42,6 +42,10 @@ python -m pip install -r requirements.txt
 python -m pytest -q                # a full pass confirms the install is sound
 ```
 
+If you are returning to a host that was set up before collector 0.2.0 (the per-dashboard limits),
+finish the rollout in [`command.md`](command.md) (Part B) after step 1: apply the index template,
+verify it, then roll the data stream over.
+
 ### 2. Create `config/settings.yaml`
 
 This file is git-ignored and holds no secrets, only the pointer to the AWS secret.
@@ -98,6 +102,10 @@ python scripts/run_collector.py --dry-run --out run.json
 
 `kibana.auth.api_key<-elasticsearch.api_key` is normal: one key serves both.
 
+Each dashboard prints its status (`ok`, `degraded`, `failed`) judged against its own limits from
+`config/thresholds.yaml`. A row ending `(skipped)` means the run gave up early because Kibana
+looked unreachable (three dashboards in a row failed to load); the first failed row says why.
+
 ### 5. Write for real
 
 Only once step 4 is clean:
@@ -134,11 +142,13 @@ These were open when work paused and are easy to forget:
   transcript and should be treated as exposed.
 - **Pre-staging cron on the Mac** was set to every 5 minutes for testing. Revert it to
   every 30 minutes, or remove it once production is running.
-- **Trend dashboard export** (the Kibana dashboard that displays the collected data)
-  has not been committed. Export it from Kibana with related objects included and add
-  it under `es/dashboards/`.
-- **Alerting rules** in `es/alerting/` are written but not created in Kibana
-  (HOWTO §4).
+- **The monitor's dashboard** is committed under `kibana/` (light and dark). Import it as in
+  `command.md`.
+- **Alerting rules** are not created in Kibana. The first-version payloads are in
+  `es/alerting/`; the planned set, as an epic with tasks, is in `epic_tasks.md`.
+- **Provisional limits.** Software Overview and Priority Risks have provisional limits in
+  `config/thresholds.yaml`. Replace them from about 28 December with
+  `python scripts/baseline.py --days 14 --timeout-s 300 --yaml`, and review all limits monthly.
 - **Not yet verified end to end on the real host:** a full non-dry-run write, the
   Ansible playbook, and the browser launch. The AWS secret, TLS and live discovery of
   all 22 dashboards were confirmed working.
